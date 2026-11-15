@@ -460,6 +460,12 @@ private:
     //True iff the object identified by collisionObjectId is in the same convoy as this
     bool objectInSameConvoy( const ObjectId& collisionObjectId );
 
+    //True iff the object identified by collisionObjectId is a machine that is a
+    //transient obstruction we should flow around rather than stop dead for: it is
+    //either part of the same command as us, or is itself actively moving/planning.
+    //Deterministic (uses only replicated sim state) so it is safe in the lockstep sim.
+    bool blockerIsTransientMover( const ObjectId& collisionObjectId ) const;
+
     //Clear any existing stored paths
     void clearOldPaths();
 

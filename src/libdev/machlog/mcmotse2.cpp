@@ -109,14 +109,41 @@ bool MachLogMachineMotionSequencer::trySwerveMove
 		LOG_INSPECT( travelDirection );
 		LOG_INSPECT( travelNormal );
 
-        const MATHEX_SCALAR offsetAmount = 1.5 * ( obstructingObjectsClearance + useClearance_ );
+        const MATHEX_SCALAR baseOffset = obstructingObjectsClearance + useClearance_;
 
-        travelNormal *= offsetAmount;
+        MexVec2 travelForward( travelDirection );
+        travelForward.makeUnitVector();
 
-        Point2ds swervePoints( 2, collisionPoint );
+        //  Build a fixed-order fan of swerve apex points. Each apex yields a
+        //  2-chunk detour (apex -> endPoint), the same chunk budget as the
+        //  original 2-candidate version, but we try more placements so a unit can
+        //  flow around a mover instead of giving up after two tries. The order is
+        //  hard-coded - near sidestep +/-, forward-and-out go-around +/-, wide
+        //  sidestep +/- - and uses no RNG or address-dependent sorting, so every
+        //  lockstep peer evaluates the identical sequence and picks the identical
+        //  first success.
+        MexVec2 nearLateral( travelNormal );
+        nearLateral *= ( 1.5 * baseOffset );
+        MexVec2 wideLateral( travelNormal );
+        wideLateral *= ( 2.5 * baseOffset );
+        MexVec2 forwardStep( travelForward );
+        forwardStep *= baseOffset;
 
-        swervePoints[ 0 ] += travelNormal;
-        swervePoints[ 1 ] -= travelNormal;
+        MexPoint2d nearSideA( collisionPoint ); nearSideA += nearLateral;
+        MexPoint2d nearSideB( collisionPoint ); nearSideB -= nearLateral;
+        MexPoint2d goAroundA( collisionPoint ); goAroundA += forwardStep; goAroundA += nearLateral;
+        MexPoint2d goAroundB( collisionPoint ); goAroundB += forwardStep; goAroundB -= nearLateral;
+        MexPoint2d wideSideA( collisionPoint ); wideSideA += wideLateral;
+        MexPoint2d wideSideB( collisionPoint ); wideSideB -= wideLateral;
+
+        Point2ds swervePoints;
+        swervePoints.reserve( 6 );
+        swervePoints.push_back( nearSideA );
+        swervePoints.push_back( nearSideB );
+        swervePoints.push_back( goAroundA );
+        swervePoints.push_back( goAroundB );
+        swervePoints.push_back( wideSideA );
+        swervePoints.push_back( wideSideB );
 
 		LOG_INSPECT( swervePoints[ 0 ] );
 		LOG_INSPECT( swervePoints[ 1 ] );
@@ -474,7 +501,14 @@ MachLogMachineMotionSequencer::reserveChunk(
             //  movement for the AI races but we want the player controlled
             //  race to be as responsive as possible.
 
-            if( isPlayerControlled() )
+            //  Also try harder when the obstruction is a transient mover (one of
+            //  our machines that is itself moving/planning): we want to flow past
+            //  it rather than stop dead. blockerIsTransientMover() reads only
+            //  replicated sim state, so this stays lockstep-safe.
+            const bool avoidTransientMover =
+                blockerIsTransientMover( pCollisionInfo->collisionObjectId() );
+
+            if( isPlayerControlled() or avoidTransientMover )
             {
                 //  We failed to reserve a chunk at normal speed - we're going to
                 //  try a couple of other things to see if we can get a chunk down.
@@ -483,20 +517,35 @@ MachLogMachineMotionSequencer::reserveChunk(
 
                 if( MexEpsilon::isWithinEpsilonOf( startSpeed, 0.0 ) )
                 {
-                    for( PhysRelativeTime timeOffset = 0.5;
-                      timeOffset < 0.7 and ( not motionPossible );
-                      timeOffset += 0.5 )
-                    {
-                        motionPossible = doReserveChunk(
-                            profilePtr, chunkIntersections, startTime + timeOffset,
-                            startSpeed, speedLimit, finalState,
-                            ignoreIds, &motionChunkId,
-                            pCollisionInfo, pMoveInfoAPtr );
+                    //  Start just after the moment the obstructing chunk sweeps
+                    //  through (collisionTime) - "let them pass, then go" - instead
+                    //  of a blind fixed offset. Fall back to 0.5s if no collide
+                    //  time is known, clamp to a small window, and quantise to a
+                    //  fixed step so the value is identical on every peer.
+                    PhysRelativeTime delay = 0.5;
 
-                        if( motionPossible )
-                        {
-                            ++nDelayedStartSucceed;
-                        }
+                    if( pCollisionInfo->collisionTimeValid() )
+                    {
+                        delay = pCollisionInfo->collisionTime() - startTime + 0.1;
+
+                        if( delay < 0.1 )
+                            delay = 0.1;
+                        if( delay > 1.0 )
+                            delay = 1.0;
+
+                        //  Quantise to 0.05s steps via a deterministic integer cast.
+                        delay = static_cast< double >( static_cast< int >( delay / 0.05 + 0.5 ) ) * 0.05;
+                    }
+
+                    motionPossible = doReserveChunk(
+                        profilePtr, chunkIntersections, startTime + delay,
+                        startSpeed, speedLimit, finalState,
+                        ignoreIds, &motionChunkId,
+                        pCollisionInfo, pMoveInfoAPtr );
+
+                    if( motionPossible )
+                    {
+                        ++nDelayedStartSucceed;
                     }
 
                     if( motionPossible )
@@ -1076,6 +1125,47 @@ PhysRelativeTime MachLogMachineMotionSequencer::sendMotionToPhysicalMachine()
     return info.totalTime();
 }
 
+bool MachLogMachineMotionSequencer::blockerIsTransientMover( const ObjectId& collisionObjectId ) const
+{
+    //  True when the obstructing object is a machine that is either part of the
+    //  same command as us, or is itself actively moving/planning — i.e. a
+    //  transient obstruction we should flow around rather than stop dead for.
+    //  Uses only replicated sim state (actor existence, command id, internal
+    //  state) so the result is identical on every peer of the lockstep sim.
+
+    bool result = false;
+
+    if( collisionObjectId != PhysConfigSpace2d::ObjectId::invalidId() )
+    {
+        const size_t objectId = collisionObjectId.asScalar();
+        MachLogRaces& races = MachLogRaces::instance();
+
+        if( races.actorExists( objectId ) and races.actor( objectId ).objectIsMachine() )
+        {
+            const MachLogMachineMotionSequencer& obstructingSequencer =
+                races.actor( objectId ).asMobile().motionSeq();
+
+            const bool sameCommand =
+                commandIdSet() and obstructingSequencer.commandIdSet() and
+                commandId() == obstructingSequencer.commandId();
+
+            const InternalState otherState = obstructingSequencer.internalState();
+
+            const bool otherIsActive =
+                otherState == INTERNAL_MOVING or
+                otherState == INTERNAL_WANT_PATH or
+                otherState == INTERNAL_PLANNING or
+                otherState == INTERNAL_WANT_DOMAIN_PATH or
+                otherState == INTERNAL_PLANNING_DOMAIN_PATH or
+                otherState == INTERNAL_WAITING_FOR_NETWORK_CONFIRM;
+
+            result = sameCommand or otherIsActive;
+        }
+    }
+
+    return result;
+}
+
 bool MachLogMachineMotionSequencer::anyMotionChunkStationary(
     const PhysConfigSpace2d::ChunkIntersectionsNoTime& chunkIntersections,
     PhysConfigSpace2d::ChunkIntersectionDataNoTime* pCollisionData ) const
@@ -1099,40 +1189,11 @@ bool MachLogMachineMotionSequencer::anyMotionChunkStationary(
 
             if( chunk.startPoint().sqrEuclidianDistance( chunk.endPoint() ) < sqrStationaryDistance )
             {
-                bool treatAsBlocking = true;
-
-                const PhysConfigSpace2d::ObjectId& collisionObjectId =
-                    chunkIntersections[ i ].collisionObjectId();
-
-                if( collisionObjectId != PhysConfigSpace2d::ObjectId::invalidId() )
-                {
-                    const size_t objectId = collisionObjectId.asScalar();
-                    MachLogRaces& races = MachLogRaces::instance();
-
-                    if( races.actorExists( objectId ) and races.actor( objectId ).objectIsMachine() )
-                    {
-                        const MachLogMachineMotionSequencer& obstructingSequencer =
-                            races.actor( objectId ).asMobile().motionSeq();
-
-                        const bool sameCommand =
-                            commandIdSet() and obstructingSequencer.commandIdSet() and
-                            commandId() == obstructingSequencer.commandId();
-
-                        const MachLogMachineMotionSequencer::InternalState otherState =
-                            obstructingSequencer.internalState();
-
-                        const bool otherIsActive =
-                            otherState == INTERNAL_MOVING or
-                            otherState == INTERNAL_WANT_PATH or
-                            otherState == INTERNAL_PLANNING or
-                            otherState == INTERNAL_WANT_DOMAIN_PATH or
-                            otherState == INTERNAL_PLANNING_DOMAIN_PATH or
-                            otherState == INTERNAL_WAITING_FOR_NETWORK_CONFIRM;
-
-                        if( sameCommand or otherIsActive )
-                            treatAsBlocking = false;
-                    }
-                }
+                //  A machine that is part of our command, or is itself actively
+                //  moving/planning, is a transient obstruction we should flow
+                //  around rather than treat as a solid stationary blocker.
+                const bool treatAsBlocking =
+                    not blockerIsTransientMover( chunkIntersections[ i ].collisionObjectId() );
 
                 if( treatAsBlocking )
                 {
@@ -1219,8 +1280,12 @@ MachPhys::FinalState MachLogMachineMotionSequencer::finalStateToAimFor(
 
         const MexDegrees angle = thisMovement.angleBetween( nextMovement );
 
-        // Allow machines to keep some forward momentum through broader turns before forcing a stop.
-        const MexDegrees handbrakeTurnLimit = 100.0;
+        // Keep some forward momentum through gentle corners, but come to rest for
+        // sharper ones so the machine performs a proper in-place pivot rather than
+        // sliding/snapping through (the engine can only rotate at zero speed).
+        // 100 was too permissive (units slid through ~right-angle corners); 45 was
+        // the original. 60 balances responsiveness against clean turns.
+        const MexDegrees handbrakeTurnLimit = 60.0;
         if( fabs( angle.asScalar() ) > handbrakeTurnLimit.asScalar() )
             finalState = MachPhys::AT_REST;
 

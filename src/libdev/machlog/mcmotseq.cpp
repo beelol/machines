@@ -2103,9 +2103,11 @@ PhysRelativeTime MachLogMachineMotionSequencer::initiateMove()
         if( not pImpl_->restingObstacleExists_ )
             addRestingObstacle();
 
-        //Try again in a bit
+        //Try again in a bit. If we're only blocked by a transient mover (a
+        //machine that is itself moving/planning), retry very soon so we resume
+        //the moment it has passed instead of freezing for a full 2 seconds.
         if( interval == 0.0 )
-            interval = 2;
+            interval = blockerIsTransientMover( collisionObjectId ) ? 0.25 : 2;
     }
 
     LOG_STREAM( "Finish initiate move " << (void*)this << std::endl );

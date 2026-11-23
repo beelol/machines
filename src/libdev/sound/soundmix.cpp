@@ -199,6 +199,20 @@ Snd::RelativeTime SndMixer::SndSampleLength(const SndWaveformId& id)
 
 //////////////////////////////////////////////////
 
+// Release every sample and waveform. The app calls this while shutting down; left to the
+// static destructor alone it runs after SysPathName's statics are gone, and freeing a
+// sample (which compares pathnames) then recurses until the stack overflows. Safe to
+// call more than once.
+void SndMixer::shutdown( void )
+{
+	pImpl_->freeAllResources();
+
+	ALSound::instance().shutdown();
+	SndWaveManager::instance().shutdown();
+}
+
+//////////////////////////////////////////////////
+
 SndMixer::~SndMixer( void )
 {
 	CB_DEPIMPL(UtlBoundedIdGenerator*, pSoundIDGenerator_);
@@ -206,10 +220,7 @@ SndMixer::~SndMixer( void )
 	pImpl_->hardwareMasterSampleVolume(instance().pImpl_->originalMasterSampleVolume_);
 	RICHARD_STREAM("pImpl_->hardwareMasterSampleVolume " << pImpl_->hardwareMasterSampleVolume() << std::endl);
 
-	pImpl_->freeAllResources();
-
-	ALSound::instance().shutdown();
-	SndWaveManager::instance().shutdown();
+	shutdown();
 
     if(pSoundIDGenerator_)
 	{

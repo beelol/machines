@@ -298,7 +298,9 @@ void MachLogDebris::setLifeTime( MachPhys::BuildingMaterialUnits quantity )
 
 	bool scavengersExist = false;
 
-	for( MachPhys::Race r = MachPhys::RED; not( scavengersExist ) and r < MachPhys::N_RACES; ++( (int&)r ) )
+	// Race is a one-byte enum: incrementing it through an (int&) cast is undefined and, in
+	// an optimised build, left r unchanged so this loop never ended when nobody had a scavenger.
+	for( MachPhys::Race r = MachPhys::RED; not( scavengersExist ) and r < MachPhys::N_RACES; r = static_cast<decltype(r)>(r + 1) )
 	{
 		if( MachLogRaces::instance().nScavengers( r ) )
 			scavengersExist = true;

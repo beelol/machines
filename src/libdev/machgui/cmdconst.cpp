@@ -55,6 +55,15 @@
 
 #include "gui/restring.hpp"
 
+#include "mathex/line3d.hpp"
+#include "machphys/plansurf.hpp"
+#include "machlog/canattac.hpp"
+#include "machlog/pod.hpp"
+#include "sim/manager.hpp"
+
+#include <cstdio>
+#include <cstdlib>
+
 unsigned char pPromptText2[] = { 36, 155, 244, 110, 148, 128, 237, 154, 136, 235, 164, 5, 39, 213, 121, 59, 62, 234, 144, 189, 254, 6, 152, 79, 39, 75, 133, 111, 194, 135, 159, 178, 48, 195, 230, 88, 137, 163, 16, 214, 35, 146, 39, 165, 63, 67, 37, 29, 159, 152, 104, 155, 41, 0 };
 
 MachGuiConstructCommand::MachGuiConstructCommand( MachInGameScreen* pInGameScreen )
@@ -343,6 +352,39 @@ MachGui::Cursor2dType MachGuiConstructCommand::cursorOnActor( MachActor* pActor,
     return cursor;
 }
 
+//  The placement preview is only a picture of the building. cursorOnTerrain() attaches it
+//  to a planet domain so it renders, which also puts it in every W4dDomain::findNearerEntity
+//  line test: weapon cover (testActorBehindCover, targetBehindSoftCover), so attackers saw
+//  hard cover where no building exists and moved to get round it. Those tests skip entities
+//  that are not solid, so the preview and everything under it is made not solid. The cursor
+//  filter set in typeData() already ignores non-solid entities, so picking is unaffected.
+static void makeNotSolid( W4dEntity* pEntity )
+{
+    pEntity->solid( W4dEntity::NOT_SOLID );
+
+    const W4dEntity::W4dEntities& children = pEntity->children();
+    for( W4dEntity::W4dEntities::const_iterator it = children.begin(); it != children.end(); ++it )
+        makeNotSolid( *it );
+}
+
+//  Shared by typeData() and the MACH_PREVIEW_COVER_TEST hook below.
+static MachPhysConstruction* newPreviewModel( MachLog::ObjectType objectType, int subType, uint level,
+                                              MachPhys::Race race )
+{
+    MachPhysConstruction* pModel =
+        MachLogActorMaker::newPhysConstruction( objectType, subType, level,
+                                                &MachLogPlanet::instance().hiddenRoot(),
+                                                MexTransform3d(), race );
+
+    //Mark it as moving
+    pModel->stationary( false );
+
+    //Not an obstacle to anything
+    makeNotSolid( pModel );
+
+    return pModel;
+}
+
 //virtual
 void MachGuiConstructCommand::typeData( MachLog::ObjectType objectType, int subType, uint level )
 {
@@ -360,19 +402,13 @@ void MachGuiConstructCommand::typeData( MachLog::ObjectType objectType, int subT
     _DELETE( pPhysConstruction_ );
 
     //Create a physical model to use for dragging.
-    pPhysConstruction_ =
-        MachLogActorMaker::newPhysConstruction( objectType, subType, level,
-                                                &MachLogPlanet::instance().hiddenRoot(),
-                                                MexTransform3d(), playerRace );
+    pPhysConstruction_ = newPreviewModel( objectType, subType, level, playerRace );
 
 	// save the pads original transforms
 	pPhysConstruction_->savePadsTransforms();
 
     //Compute the space required around the model
     computeBorder();
-
-    //Mark it as moving
-    pPhysConstruction_->stationary( false );
 
     //Ensure moving objects are ignored for cursor hits
     inGameScreen().cursorFilter( W4dDomain::EXCLUDE_NOT_SOLID |
@@ -751,6 +787,93 @@ void MachGuiConstructCommand::stopIntersectingMachines( const MachLogConstructio
             }
         }
     }
+}
+
+
+//  Dev-only regression check for the placement preview (MACH_PREVIEW_COVER_TEST=1; called from
+//  SDLApp::loopCycle, does nothing otherwise). Two seconds into a match it takes a line of fire
+//  next to the player's pod, runs the attack code's cover tests along it (the hard cover test
+//  attack/heal/treachery operations use, and targetBehindSoftCover's solid-entity test), then
+//  puts a preview exactly as cursorOnTerrain() does on the middle of the line and runs them
+//  again. Prints [PREVIEW] lines to stderr. A preview must not change the result.
+static const char* previewCoverName( MachLogCanAttack::WeaponDisposition d )
+{
+    return d == MachLogCanAttack::IN_RANGE ? "clear" :
+           d == MachLogCanAttack::BEHIND_COVER ? "BEHIND_COVER" :
+           d == MachLogCanAttack::BEHIND_FRIENDLY_COVER ? "BEHIND_FRIENDLY_COVER" : "other";
+}
+
+static void previewCoverProbe( const char* label, MachActor* pPod, const MexLine3d& line )
+{
+    MachLogCanAttack::WeaponDisposition hard =
+        MachLogCanAttack::testActorBehindCover( pPod, NULL, line, MachLogCanAttack::SAME_RACE_OK );
+
+    W4dEntity* pHit = NULL;
+    MATHEX_SCALAR distance = 0.0;
+    bool soft = MachLogPlanetDomains::pDomainAt( MexPoint2d( line.end1() ) )->findNearerEntity(
+        line, line.length(), W4dEntity::nextCheckId(), W4dEntity::HIGH, &pHit, &distance,
+        W4dDomain::EXCLUDE_NOT_SOLID );
+
+    fprintf( stderr, "[PREVIEW] %s: hard cover %s, solid entity on line %s%s\n", label,
+             previewCoverName( hard ), soft ? "YES" : "no", soft and pHit and not pHit->hasSubject() ? " (no actor)" : "" );
+}
+
+void MachGuiConstructCommandPreviewCoverTest()
+{
+    static int state = getenv( "MACH_PREVIEW_COVER_TEST" ) != NULL and atoi( getenv( "MACH_PREVIEW_COVER_TEST" ) ) != 0 ? 1 : 0;
+    if( state != 1 )
+        return;
+
+    MachLogRaces& races = MachLogRaces::instance();
+    if( SimManager::instance().currentTime() < 2.0 or not races.hasPCRace() )
+        return;
+
+    MachPhys::Race race = races.pcController().race();
+    if( races.pods( race ).empty() )
+        return;
+
+    state = 2;
+    MachLogPod* pPod = races.pods( race ).front();
+    const MexPoint3d podPos = pPod->position();
+    const MachPhysPlanetSurface& surface = *MachLogPlanet::instance().surface();
+
+    //Lines 40 m long, 35 m from the pod in each of four directions; use the first one that
+    //nothing blocks, so a change can only come from the preview.
+    static const MATHEX_SCALAR dirs[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+    for( int i = 0; i < 4; ++i )
+    {
+        const MexPoint2d mid( podPos.x() + 35 * dirs[i][0], podPos.y() + 35 * dirs[i][1] );
+        const MexPoint2d a( mid.x() - 20 * dirs[i][1], mid.y() - 20 * dirs[i][0] );
+        const MexPoint2d b( mid.x() + 20 * dirs[i][1], mid.y() + 20 * dirs[i][0] );
+        const MexLine3d line( MexPoint3d( a.x(), a.y(), surface.terrainHeight( a.x(), a.y() ) + 2.0 ),
+                              MexPoint3d( b.x(), b.y(), surface.terrainHeight( b.x(), b.y() ) + 2.0 ) );
+
+        if( MachLogCanAttack::testActorBehindCover( pPod, NULL, line, MachLogCanAttack::SAME_RACE_OK )
+            != MachLogCanAttack::IN_RANGE )
+            continue;
+
+        fprintf( stderr, "[PREVIEW] line of fire %.0f,%.0f -> %.0f,%.0f past the player's pod\n", a.x(), a.y(), b.x(), b.y() );
+        previewCoverProbe( "no preview", pPod, line );
+
+        //As typeData() + cursorOnTerrain()
+        MachPhysConstruction* pPreview = newPreviewModel( MachLog::GARRISON, 0, 1, race );
+        pPreview->savePadsTransforms();
+        MexTransform3d transform( MexEulerAngles( 0.0, 0.0, 0.0 ), MexPoint3d( mid.x(), mid.y(), 0.0 ) );
+        MexPoint3d location = MachLogSpacialManipulation::heightAdjustedLocation( pPreview->constructionData(), transform );
+        MexTransform3d localTransform;
+        W4dDomain* pDomain = MachLogPlanetDomains::pDomainPosition( location, 0.0, &localTransform );
+        pPreview->attachTo( pDomain, localTransform );
+        pPreview->restorePadsTransformsFromSave();
+        pPreview->layPadsOnTerrain( surface );
+
+        previewCoverProbe( "preview hovering on the line", pPod, line );
+
+        _DELETE( pPreview );
+        previewCoverProbe( "preview removed", pPod, line );
+        return;
+    }
+
+    fprintf( stderr, "[PREVIEW] no clear line of fire found near the pod\n" );
 }
 
 // Forced recompile 19/2/99 CPS

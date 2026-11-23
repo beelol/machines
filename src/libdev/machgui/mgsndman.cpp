@@ -63,7 +63,10 @@ bool MachGuiSoundManager::playSound(const SysPathName& wavFilePath)
 	bool playingSound = true;
 
 	//If there is a 'channel' available
-	if( delaySoundsFrameCount_ == 0 and currentActiveHandles_.size() < MAX_SOUNDS)
+	// The mixer must also have a free channel: in a big battle the world's sounds can use them
+	// all, and the mixer's id generator then loops forever looking for one (a frozen game).
+	if( delaySoundsFrameCount_ == 0 and currentActiveHandles_.size() < MAX_SOUNDS
+		and SndMixer::instance().noOfFreeLogicalChannels() > 0 )
 	{
 		//Play the sound
 		SndWaveformId id( wavFilePath );

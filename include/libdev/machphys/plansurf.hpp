@@ -48,6 +48,13 @@ public:
 
     ~MachPhysPlanetSurface( void );
 
+    // A planet data file (.psf, .csp, .env) by its root-relative path. The asset dir
+    // (MACH_ROOT) ships these only for 1o1 and m_desert; the source tree tracks all of them
+    // under models/planet/, and the asset dir sits in the source tree (as data/ is linked
+    // from ../data). Returns path itself when it exists under the root, else the copy at
+    // <root>/../<path> when that exists, else path unchanged.
+    static SysPathName locateDataFile( const SysPathName& path );
+
     //Export the planet surface exterior environment
     bool hasEnvironment() const;
     EnvPlanetEnvironment& environment() const;

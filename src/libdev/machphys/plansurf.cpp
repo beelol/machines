@@ -153,9 +153,11 @@ MachPhysPlanetSurface::MachPhysPlanetSurface( W4dSceneManager* pSceneManager, co
     environmentPath.extension( "env" );
 
 	// Most planets in the available asset set ship no .env file (only 1o1 and
-	// m_desert do). Without one, the parser completes no sky and the sky pointer
-	// stays null, which later crashes when the sky is made visible. Fall back to a
-	// known-present .env so the sky/fog/satellites render and the game keeps running.
+	// m_desert do); the source tree has them all (locateDataFile). Without one, the
+	// parser completes no sky and the sky pointer stays null, which later crashes when
+	// the sky is made visible. Last resort: a known-present .env so the sky/fog/satellites
+	// render and the game keeps running.
+	environmentPath = locateDataFile( environmentPath );
 	if( not environmentPath.existsAsFile() )
 	{
 		SysPathName fallbackEnv( "models/planet/m_desert/m_desert.env" );
@@ -1304,6 +1306,22 @@ void perRead( PerIstream& istr, MachPhysPlanetSurface& t )
 //	POST( not tileSizeProblemFound );
 }
 
+//static
+SysPathName MachPhysPlanetSurface::locateDataFile( const SysPathName& path )
+{
+    if( path.existsAsFile() or path.isAbsolute() )
+        return path;
+
+    SysPathName root( SysPathName::rootDirectory() );
+    if( not root.set() or root.pathname().empty() or not root.isAbsolute() )
+        return path;
+
+    SysPathName candidate( root );
+    candidate.combine( SysPathName( ".." ) );
+    candidate.combine( path );
+    return candidate.existsAsFile() ? candidate : path;
+}
+
 void MachPhysPlanetSurface::loadPlanet( const SysPathName& pathname )
 {
     //Check for the existence of a persisted file for the planet
@@ -1321,8 +1339,9 @@ void MachPhysPlanetSurface::loadPlanet( const SysPathName& pathname )
     else
     {
         //Load the planet as defined in the surface file
-        ASSERT_FILE_EXISTS( pathname.c_str() );
-        readPlanetSurfaceFile( pathname );
+        const SysPathName surfacePath( locateDataFile( pathname ) );
+        ASSERT_FILE_EXISTS( surfacePath.c_str() );
+        readPlanetSurfaceFile( surfacePath );
 
         //Construct the portals
         makePortals();

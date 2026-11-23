@@ -58,6 +58,9 @@ void SDLApp::cleanUpSound()
 	SndMixer::instance().masterSampleVolume(savedSampleVolume_);
 	DevCD::instance().volume(savedCDVolume_);
 	SOUND_STREAM("Reset volumes" << std::endl);
+
+	// Free samples now rather than in SndMixer's static destructor (see SndMixer::shutdown).
+	SndMixer::instance().shutdown();
 }
 
 void SDLApp::updateSound( const MexPoint3d& pos )

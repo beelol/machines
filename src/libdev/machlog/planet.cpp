@@ -165,8 +165,15 @@ void MachLogPlanet::surface( W4dSceneManager* pSceneManager, const SysPathName& 
 
     //Generate the config space. Use file same as planet surface file pathname,
     //but with extension '.csp'
+    //The asset dir ships .csp files only for 1o1 and m_desert; locateDataFile finds the others
+    //in the source tree. Without one the config space has no domains, so no point is ever
+    //free and the labour/reinforcement "find space" loops spin forever.
     SysPathName spaceFilePath( surfaceFilePath );
     spaceFilePath.extension( "csp" );
+    spaceFilePath = MachPhysPlanetSurface::locateDataFile( spaceFilePath );
+    if( not spaceFilePath.existsAsFile() )
+        std::cerr << "[DATA] planet config space file not found: " << spaceFilePath.pathname()
+                  << " (machines will not be able to move or build)" << std::endl;
     initConfigSpace( spaceFilePath, pReporter );
 
     pImpl_->spaceFilePath_ = spaceFilePath;

@@ -22,6 +22,12 @@ public:
     size_t nextUpdateProcess_; //Index into processes_ of next one to update;
     PhysAbsoluteTime currentTime_; //Current simulation time
     PhysAbsoluteTime devStartTime_; //Time at which simulation started
+    // Simulation speed (dev-mode fast-forward). At 1 the clock is exactly the original
+    // currentTime_ = timer_.time() - devStartTime_; otherwise it runs at speed_ times the
+    // timer from the point where the speed last changed.
+    double speed_;
+    PhysAbsoluteTime speedBaseSimTime_;
+    PhysAbsoluteTime speedBaseTimerTime_;
     PhysAbsoluteTime lastRenderStartTime_; //Time at which last render pass started
     SimEventDiary diary_; // Diary for storing discrete events
     bool suspended_; //True iff simulation activities suspended and time

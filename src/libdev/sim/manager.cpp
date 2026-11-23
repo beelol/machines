@@ -7,6 +7,8 @@
 
 #include "base/base.hpp"
 
+#include <cstdlib>
+
 #include "world4d/manager.hpp"
 #include "world4d/subject.hpp"
 
@@ -46,6 +48,7 @@ SimManager::SimManager()
 
     // Initialise the current time. The device library clock may not start at zero
     devStartTime_ = 0;
+    currentTime_ = 0;
     updateCurrentTime();
     devStartTime_ = currentTime_;
     currentTime_ = 0;
@@ -120,7 +123,16 @@ void SimManager::cycle( void )
         //Work out the time up to which we can do updating of processes.
         //Try to keep to the frame rate schedule, but ensure we get our minimum
         //computation time.
-        updateCurrentTime();
+        // MACH_SIM_STEP (headless tests only): each cycle advances the simulation by a fixed
+        // step (x the speed), so a run plays the same game however much CPU it gets; a busy
+        // machine only makes it take longer. Unset, the clock follows the timer as always.
+        if( fixedStep() > 0.0 )
+        {
+            CB_DEPIMPL(double, speed_);
+            currentTime_ += fixedStep() * speed_;
+        }
+        else
+            updateCurrentTime();
         renManager.time( currentTime_ );
         PhysAbsoluteTime targetRenderTime = lastRenderStartTime_ + targetRenderInterval;
         PhysAbsoluteTime nextRenderTime = currentTime_ + minComputationTime;
@@ -204,9 +216,81 @@ void SimManager::updateCurrentTime( void )
     CB_DEPIMPL(PhysAbsoluteTime, devStartTime_);
     CB_DEPIMPL(DevTimer, timer_);
 
-    currentTime_ = _STATIC_CAST( PhysAbsoluteTime, timer_.time() ) - devStartTime_;
+    // MACH_SIM_STEP: the clock only moves in cycle(), a fixed step per cycle.
+    if( fixedStep() > 0.0 )
+        return;
+
+    currentTime_ = simulationTimeAt( _STATIC_CAST( PhysAbsoluteTime, timer_.time() ) );
 
     TEST_INVARIANT;
+}
+
+PhysAbsoluteTime SimManager::simulationTimeAt( PhysAbsoluteTime timerTime ) const
+{
+    CB_DEPIMPL(PhysAbsoluteTime, devStartTime_);
+    CB_DEPIMPL(double, speed_);
+    CB_DEPIMPL(PhysAbsoluteTime, speedBaseSimTime_);
+    CB_DEPIMPL(PhysAbsoluteTime, speedBaseTimerTime_);
+
+    // At normal speed this is the original arithmetic exactly, so normal play, network games
+    // and recordings see the same clock as before.
+    if( speed_ == 1.0 )
+        return timerTime - devStartTime_;
+
+    return speedBaseSimTime_ + ( timerTime - speedBaseTimerTime_ ) * speed_;
+}
+
+double SimManager::speed() const
+{
+    CB_DEPIMPL(double, speed_);
+    return speed_;
+}
+
+void SimManager::speed( double newSpeed )
+{
+    PRE( newSpeed > 0.0 );
+    CB_DEPIMPL(PhysAbsoluteTime, devStartTime_);
+    CB_DEPIMPL(DevTimer, timer_);
+    CB_DEPIMPL(double, speed_);
+    CB_DEPIMPL(PhysAbsoluteTime, speedBaseSimTime_);
+    CB_DEPIMPL(PhysAbsoluteTime, speedBaseTimerTime_);
+
+    // Rebase at the current simulation time so the clock carries on from here at the new rate.
+    const PhysAbsoluteTime timerNow = _STATIC_CAST( PhysAbsoluteTime, timer_.time() );
+    const PhysAbsoluteTime simNow = simulationTimeAt( timerNow );
+
+    speed_ = newSpeed;
+    speedBaseSimTime_ = simNow;
+    speedBaseTimerTime_ = timerNow;
+    devStartTime_ = timerNow - simNow;
+}
+
+//static
+double SimManager::fixedStep()
+{
+    static double result = -1.0;
+    if( result < 0.0 )
+    {
+        const char* pStep = getenv( "MACH_SIM_STEP" );
+        result = pStep ? atof( pStep ) : 0.0;
+        if( result < 0.0 )
+            result = 0.0;
+    }
+    return result;
+}
+
+//static
+double SimManager::defaultSpeed()
+{
+    static double result = -1.0;
+    if( result < 0.0 )
+    {
+        const char* pSpeed = getenv( "MACH_SIM_SPEED" );
+        result = pSpeed ? atof( pSpeed ) : 1.0;
+        if( result <= 0.0 )
+            result = 1.0;
+    }
+    return result;
 }
 /////////////////////////////////////////////////////////////////////////////////////////
 
@@ -331,8 +415,17 @@ void SimManager::resetTime()
     CB_DEPIMPL(PhysAbsoluteTime, devStartTime_);
     CB_DEPIMPL(DevTimer, timer_);
 
+    CB_DEPIMPL(double, speed_);
+    CB_DEPIMPL(PhysAbsoluteTime, speedBaseSimTime_);
+    CB_DEPIMPL(PhysAbsoluteTime, speedBaseTimerTime_);
+
     devStartTime_ = timer_.time();
 	currentTime_ = 0;
+
+    // A new match starts at the default speed (normally 1).
+    speed_ = defaultSpeed();
+    speedBaseSimTime_ = 0;
+    speedBaseTimerTime_ = devStartTime_;
 }
 
 void SimManager::setSimulationTime( const PhysAbsoluteTime& newTime )
@@ -341,8 +434,14 @@ void SimManager::setSimulationTime( const PhysAbsoluteTime& newTime )
     CB_DEPIMPL(PhysAbsoluteTime, devStartTime_);
     CB_DEPIMPL(DevTimer, timer_);
 
+    CB_DEPIMPL(PhysAbsoluteTime, speedBaseSimTime_);
+    CB_DEPIMPL(PhysAbsoluteTime, speedBaseTimerTime_);
+
 	currentTime_ = newTime;
-    devStartTime_ = _STATIC_CAST( PhysAbsoluteTime, timer_.time() ) - currentTime_;
+    const PhysAbsoluteTime timerNow = _STATIC_CAST( PhysAbsoluteTime, timer_.time() );
+    devStartTime_ = timerNow - currentTime_;
+    speedBaseSimTime_ = currentTime_;
+    speedBaseTimerTime_ = timerNow;
 
     W4dManager::instance().time( currentTime_ );
 }

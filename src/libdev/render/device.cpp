@@ -202,6 +202,37 @@ RenDevice::RenDevice(RenDisplay* display)
 	// Prepare framebuffer for offscreen rendering
 	glGenFramebuffers(1, &glOffscreenFrameBuffID_);
 
+	// The framebuffer that stands for the screen: the window's own (0), except under
+	// MACH_HEADLESS. There the window is never shown, and a hidden window has no usable
+	// default framebuffer on macOS, so anything drawn to it would be lost. Use one of our
+	// own instead; renderToTextureMode() returns to it and screenshots read from it.
+	glScreenFrameBuffID_ = 0;
+	if( getenv( "MACH_HEADLESS" ) != NULL )
+	{
+		const RenDisplay::Mode& mode = display_->currentMode();
+		GLuint colour = 0, depthStencil = 0;
+
+		glGenTextures( 1, &colour );
+		glBindTexture( GL_TEXTURE_2D, colour );
+		glTexImage2D( GL_TEXTURE_2D, 0, GL_RGBA, mode.width(), mode.height(), 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL );
+		glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR );
+		glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR );
+		glBindTexture( GL_TEXTURE_2D, glTextureEmptyID_ );
+
+		glGenRenderbuffers( 1, &depthStencil );
+		glBindRenderbuffer( GL_RENDERBUFFER, depthStencil );
+		glRenderbufferStorage( GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, mode.width(), mode.height() );
+
+		glGenFramebuffers( 1, &glScreenFrameBuffID_ );
+		glBindFramebuffer( GL_FRAMEBUFFER, glScreenFrameBuffID_ );
+		glFramebufferTexture2D( GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, colour, 0 );
+		glFramebufferRenderbuffer( GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depthStencil );
+		glFramebufferRenderbuffer( GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, GL_RENDERBUFFER, depthStencil );
+
+		if( glCheckFramebufferStatus( GL_FRAMEBUFFER ) != GL_FRAMEBUFFER_COMPLETE )
+			std::cerr << "MACH_HEADLESS: off-screen framebuffer incomplete, frames will be blank" << std::endl;
+	}
+
 	const char* disableMMX = getenv("CB_DISABLE_MMX");
 
 	// The illuminator comes in two flavors: MMX optimised or not.
@@ -2065,11 +2096,9 @@ void RenDevice::setMaterialHandles(const RenMaterial& mat)
 
 void RenDevice::renderToTextureMode(const GLuint targetTexture, uint viewPortW, uint viewPortH)
 {
-    static GLint lastFrameBuff = 0;
     // Bind FBO to texture
     if(targetTexture)
     {
-        glGetIntegerv(GL_FRAMEBUFFER_BINDING, &lastFrameBuff);
         glBindFramebuffer(GL_FRAMEBUFFER, glOffscreenFrameBuffID_);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, targetTexture, 0);
         glViewport(0, 0, viewPortW, viewPortH);
@@ -2077,8 +2106,12 @@ void RenDevice::renderToTextureMode(const GLuint targetTexture, uint viewPortW, 
     // Bind FBO to screen
     else
     {
+        // Detach the texture from the offscreen framebuffer specifically: this is also
+        // called when the screen is already bound, and must not strip the screen's own
+        // colour attachment when that is a framebuffer of ours (MACH_HEADLESS).
+        glBindFramebuffer(GL_FRAMEBUFFER, glOffscreenFrameBuffID_);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
-        glBindFramebuffer(GL_FRAMEBUFFER, lastFrameBuff);
+        glBindFramebuffer(GL_FRAMEBUFFER, glScreenFrameBuffID_);
         const RenDisplay::Mode& mode = pImpl_->display()->currentMode();
         glViewport(0, 0, mode.width(), mode.height());
     }

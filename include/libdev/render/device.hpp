@@ -332,7 +332,7 @@ private:
 
 	GLuint glVertexPosition_modelspaceID_, glVertex_modelspaceUVID_, glVertexColour_modelspaceID_, glVertexDataBufferID_, glElementBufferID_;
 	GLuint glViewProjMatrix_BillboardID_, glVertexPosition_BillboardID_, glVertex_BillboardUVID_, glVertexColour_BillboardID_, glVertexDataBufferBillboardID_, glElementBufferBillboardID_;
-    GLuint glTextureEmptyID_, glOffscreenFrameBuffID_;
+    GLuint glTextureEmptyID_, glOffscreenFrameBuffID_, glScreenFrameBuffID_;
 
 	glm::mat4 model_, view_, projection_;
 	glm::vec3 fogColour_, fogParams_;

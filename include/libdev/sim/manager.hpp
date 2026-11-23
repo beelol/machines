@@ -56,6 +56,13 @@ public:
 	//code the ability to reset it every so often.
 	void setSimulationTime( const PhysAbsoluteTime& );
 
+	// Dev-mode fast-forward: the simulation clock runs at this multiple of real time
+	// (1 = normal). Changing it keeps the simulation time continuous. Every match starts
+	// at MACH_SIM_SPEED if that is set, else 1 (see resetTime).
+	double speed() const;
+	void speed( double newSpeed );
+	// PRE( newSpeed > 0 );
+
     // Perform a cycle of updating the simulation and refreshing the display
     void cycle( void );
 
@@ -105,6 +112,16 @@ private:
 
     // Update the stored current time
     void updateCurrentTime( void );
+
+    // The simulation time when the timer reads timerTime, at the current speed.
+    PhysAbsoluteTime simulationTimeAt( PhysAbsoluteTime timerTime ) const;
+
+    // MACH_SIM_SPEED, or 1.
+    static double defaultSpeed();
+
+    // MACH_SIM_STEP: simulation seconds per cycle (times the speed) for headless test runs,
+    // or 0 (unset): the clock follows the timer.
+    static double fixedStep();
 
     // Execute all the discrete events due by the current time
     void executeDiscreteEvents( void );

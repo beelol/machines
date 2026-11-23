@@ -6,6 +6,7 @@
 #include "render/internal/ren_pch.hpp"	// NB: pre-compiled header must come 1st
 
 #include <stdio.h>
+#include <cstdlib>
 #include <iostream>
 #include "ctl/countptr.hpp"
 #include "ctl/list.hpp"
@@ -218,7 +219,9 @@ bool RenDisplay::useMode(const RenDisplay::Mode& m)
         glClearColor(0, 0, 0, 0);
         glClear(GL_COLOR_BUFFER_BIT);
     }
-    SDL_ShowWindow(window());
+    // A MACH_HEADLESS test run keeps its window hidden (see AfxSdlApp::OSStartup).
+    if( getenv( "MACH_HEADLESS" ) == NULL )
+        SDL_ShowWindow(window());
 
     if( !success or	( not pImpl_->modeChanged( ) ) )
 	{

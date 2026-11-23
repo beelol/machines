@@ -1,4 +1,5 @@
 #include <cstdio>
+#include <cstdlib>
 #include "machines/sdlapp.hpp"
 #include "world4d/scenemgr.hpp"
 #include "render/device.hpp"
@@ -11,18 +12,32 @@
 #include "machgui/dbscenar.hpp"
 #include "machgui/dbsystem.hpp"
 #include "machlog/network.hpp"
+#include "machlog/aitelem.hpp"
+#include "machlog/spawntest.hpp"
+#include "machlog/aibrain.hpp"
 #include "network/netnet.hpp"
 #include "recorder/recorder.hpp"
 #include "device/timer.hpp"
+#include "device/eventq.hpp"
 #include "machines/scrndump.hpp"
 #include "sim/manager.hpp"
 #include "system/winapi.hpp"
 
 
 void debugTiming( const char*, bool );
+void MachGuiConstructCommandPreviewCoverTest();
 
 void SDLApp::cleanUpGui()
 {
+	// Quitting with a game still loaded (window closed mid-game, MACH_RUN_TIME) must
+	// unload it while the scene still exists; otherwise the planet is torn down by
+	// static destructors at exit, after the scene is gone, and the process segfaults.
+	if( MachLogAITelemetry::enabled() )
+		MachLogAITelemetry::instance().endMatch( "quit" );
+
+	if( pStartupScreens_ )
+		pStartupScreens_->unloadGame();
+
 	_DELETE( pStartupScreens_ );
 	pStartupScreens_ = NULL;
 }
@@ -116,6 +131,57 @@ void SDLApp::loopCycle()
         return;
 
 	checkFinishApp();
+
+	// MACH_RUN_TIME=<secs>: quit by ourselves after that long, so unattended runs (crash
+	// repro, headless tests) end without anyone closing the window. Counted on the app
+	// timer, so MACH_RATE shortens the real time taken.
+	if( runTime_ > 0 and finishTimer_.time() >= runTime_ )
+	{
+		if( MachLogAITelemetry::enabled() )
+			MachLogAITelemetry::instance().endMatch( "run_time" );
+		finish();
+	}
+
+	// MACH_RUN_SIM_TIME=<secs>: quit once the logged match reaches that simulation time, so a
+	// headless test on a fixed-step clock (MACH_SIM_STEP) plays the same game time however
+	// long the machine takes. Needs the AI telemetry log (MACH_AI_LOG / MACH_DEV) for the match.
+	static const double runSimTime = getenv( "MACH_RUN_SIM_TIME" ) ? atof( getenv( "MACH_RUN_SIM_TIME" ) ) : 0.0;
+	if( runSimTime > 0 and MachLogAITelemetry::enabled() and MachLogAITelemetry::instance().matchOpen()
+		and SimManager::instance().currentTime() >= runSimTime )
+	{
+		MachLogAITelemetry::instance().endMatch( "run_time" );
+		finish();
+	}
+
+	// Placement-preview cover check (MACH_PREVIEW_COVER_TEST=1 only; machgui/cmdconst.cpp).
+	MachGuiConstructCommandPreviewCoverTest();
+
+	// Stability-test hook: spawn every machine kind for one AI (MACH_SPAWN_TEST=1 only).
+	if( MachLogSpawnTest::enabled() )
+		MachLogSpawnTest::update();
+
+	// Dev mode: the AI log's snapshots, and one line per AI on screen (MACH_DEV=1 only).
+	if( MachLogAITelemetry::enabled() )
+	{
+		MachLogAITelemetry::instance().update();
+		// The GUI only queues events for the keys it lists (GuiManager's scanCodes()); add the
+		// fast-forward keys ] [ \ (handled in MachInGameScreen::doHandleKeyEvent) in dev mode only.
+		static bool speedKeysQueued = false;
+		if( MachLogAITelemetry::devMode() and not speedKeysQueued )
+		{
+			DevEventQueue::instance().queueEvents( _STATIC_CAST( DevEventQueue::ScanCode, 0x1B ) );
+			DevEventQueue::instance().queueEvents( _STATIC_CAST( DevEventQueue::ScanCode, 0x1A ) );
+			DevEventQueue::instance().queueEvents( _STATIC_CAST( DevEventQueue::ScanCode, 0x2B ) );
+			speedKeysQueued = true;
+		}
+
+		if( MachLogAITelemetry::devMode() and MachLogAITelemetry::instance().matchOpen() )
+		{
+			RenDevice::current()->out() << "Speed " << SimManager::instance().speed()
+				<< "x   ] faster   [ slower   \\ normal" << std::endl;
+			RenDevice::current()->out() << MachLogAIBrain::devOverlayText();
+		}
+	}
 
 	MachScreenDumper::instance().update();
 

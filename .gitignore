@@ -23,3 +23,6 @@
 
 # Per-instance writable state created by scripts/run-two.sh (MACH_STATE_DIR)
 /.run/
+
+# Local build of the upscale helper
+/tools/upscale/vtsr/build/

@@ -3,11 +3,14 @@
 #include <cstring>
 #include <csignal>
 #include <unistd.h>
+#include <vector>
+#include <algorithm>
 #include "afx/sdlapp.hpp"
 #include "device/mouse.hpp"
 #include "device/keyboard.hpp"
 #include "device/eventq.hpp"
 #include "device/time.hpp"
+#include "device/timer.hpp"
 
 #include "recorder/recorder.hpp"
 #include <SDL2/SDL.h>
@@ -64,6 +67,201 @@ namespace
         signal( SIGILL,  machSignalHandler );
         signal( SIGFPE,  machSignalHandler );
     }
+}
+
+namespace
+{
+    // MACH_CLICKS="<secs>:<x>,<y>;..." (hidden test runs only): scripted left clicks at game
+    // display coordinates, timed on a DevTimer started with the core loop (so MACH_RATE scales
+    // it). Each click moves the cursor, presses on a later frame and releases at least 150 ms
+    // of real time after that, so the GUI sees each step on its own frame. The core loop
+    // passes the press and release to DevMouse::wm_button like a real click, which also sets
+    // the button state the GUI polls with leftButton(). An entry "<secs>:key=<scancode>" presses
+    // and releases a key instead (scan codes as in DevSdlKeyboard, e.g. 0x1B for "]"), passed
+    // to DevSdlKeyboard::wm_key like a real key. Does nothing when the variable is unset.
+    class ScriptedClicks
+    {
+    public:
+        ScriptedClicks()
+        :   next_( 0 ),
+            state_( WAITING ),
+            active_( false ),
+            x_( 0 ),
+            y_( 0 ),
+            pressTicks_( 0 ),
+            cyclesSinceStep_( 0 ),
+            key_( 0 )
+        {
+            parse( getenv( "MACH_CLICKS" ) );
+        }
+
+        // Call once per pass of the core loop, before the app's cycle. Returns true with the
+        // button event in *pEvent when one is due, and *pIsKey saying whether it is a key; the
+        // caller passes it to DevSdlKeyboard::wm_key or DevMouse::wm_button (only AfxSdlApp
+        // may) and must run the app this pass.
+        bool update( DevButtonEvent* pEvent, bool* pIsKey )
+        {
+            *pIsKey = false;
+            if( clicks_.empty() )
+                return false;
+
+            bool queuedEvent = false;
+            switch( state_ )
+            {
+                case WAITING:
+                    if( next_ < clicks_.size() and timer_.timeNoRecord() >= clicks_[ next_ ].time_
+                        and clicks_[ next_ ].key_ != 0 )
+                    {
+                        // A key: press now, release like a click's button.
+                        key_ = clicks_[ next_ ].key_;
+                        *pEvent = keyEvent( true );
+                        *pIsKey = true;
+                        pressTicks_ = SDL_GetTicks();
+                        cyclesSinceStep_ = 0;
+                        state_ = PRESSED;
+                        queuedEvent = true;
+                    }
+                    else if( next_ < clicks_.size() and timer_.timeNoRecord() >= clicks_[ next_ ].time_ )
+                    {
+                        key_ = 0;
+                        active_ = true;
+                        x_ = clicks_[ next_ ].x_;
+                        y_ = clicks_[ next_ ].y_;
+                        cyclesSinceStep_ = 0;
+                        state_ = MOVED;
+                    }
+                    break;
+
+                case MOVED:
+                    if( cyclesSinceStep_ > 0 )
+                    {
+                        *pEvent = buttonEvent( true );
+                        pressTicks_ = SDL_GetTicks();
+                        cyclesSinceStep_ = 0;
+                        state_ = PRESSED;
+                        queuedEvent = true;
+                    }
+                    break;
+
+                case PRESSED:
+                    if( cyclesSinceStep_ > 0 and SDL_GetTicks() - pressTicks_ >= 150 )
+                    {
+                        *pIsKey = key_ != 0;
+                        *pEvent = key_ != 0 ? keyEvent( false ) : buttonEvent( false );
+                        ++next_;
+                        state_ = WAITING;
+                        queuedEvent = true;
+                    }
+                    break;
+            }
+
+            // Hold the cursor on the scripted point so hit-testing sees it until the next click.
+            // The mouse scale is 1, so the stored position is exactly (x,y).
+            if( active_ )
+                DevMouse::instance().position( x_, y_ );
+
+            return queuedEvent;
+        }
+
+        void appCycled()
+        {
+            ++cyclesSinceStep_;
+        }
+
+    private:
+        struct Click
+        {
+            double  time_;
+            int     x_;
+            int     y_;
+            int     key_;   // 0 for a mouse click
+        };
+
+        static bool earlier( const Click& a, const Click& b )
+        {
+            return a.time_ < b.time_;
+        }
+
+        void parse( const char* pSpec )
+        {
+            if( pSpec == NULL )
+                return;
+
+            const char* pC = pSpec;
+            while( *pC != '\0' )
+            {
+                char* pEnd = NULL;
+                Click click;
+                click.x_ = click.y_ = click.key_ = 0;
+                click.time_ = strtod( pC, &pEnd );
+                bool ok = pEnd != pC and *pEnd == ':';
+                bool isKey = false;
+                if( ok and strncmp( pEnd + 1, "key=", 4 ) == 0 )
+                {
+                    isKey = true;
+                    pC = pEnd + 5;
+                    click.key_ = (int)strtol( pC, &pEnd, 0 );
+                    ok = pEnd != pC and click.key_ > 0;
+                }
+                else if( ok )
+                {
+                    pC = pEnd + 1;
+                    click.x_ = (int)strtol( pC, &pEnd, 10 );
+                    ok = pEnd != pC and *pEnd == ',';
+                }
+                if( ok and not isKey )
+                {
+                    pC = pEnd + 1;
+                    click.y_ = (int)strtol( pC, &pEnd, 10 );
+                    ok = pEnd != pC;
+                }
+                if( ok )
+                    clicks_.push_back( click );
+                else
+                    std::cerr << "MACH_CLICKS: cannot parse \"" << pSpec << "\"" << std::endl;
+
+                // On to the next entry, or stop at a bad one.
+                if( not ok )
+                    break;
+                pC = pEnd;
+                while( *pC == ';' or *pC == ' ' )
+                    ++pC;
+            }
+
+            std::stable_sort( clicks_.begin(), clicks_.end(), earlier );
+        }
+
+        // Built like AfxSdlApp::dispatchMouseEvent's, but at the scripted point rather than
+        // the OS cursor's.
+        DevButtonEvent buttonEvent( bool pressed ) const
+        {
+            const DevButtonEvent::Action act = pressed ? DevButtonEvent::PRESS : DevButtonEvent::RELEASE;
+            const double time = DevTime::instance().resolution() * SDL_GetTicks();
+            return DevButtonEvent( DevKey::LEFT_MOUSE, act, false, false, false, false, time, x_, y_, 1 );
+        }
+
+        // Built like AfxSdlApp::dispatchKeybrdEvent's, with no modifier keys.
+        DevButtonEvent keyEvent( bool pressed ) const
+        {
+            const DevButtonEvent::Action act = pressed ? DevButtonEvent::PRESS : DevButtonEvent::RELEASE;
+            const double time = DevTime::instance().resolution() * SDL_GetTicks();
+            return DevButtonEvent( _STATIC_CAST( DevButtonEvent::ScanCode, key_ ), act, false, false, false, false,
+                                   time, x_, y_, 1 );
+        }
+
+        enum State { WAITING, MOVED, PRESSED };
+
+        std::vector< Click >    clicks_;
+        size_t                  next_;
+        State                   state_;
+        bool                    active_;
+        int                     x_;
+        int                     y_;
+        Uint32                  pressTicks_;
+        size_t                  cyclesSinceStep_;
+        int                     key_;   // the key being pressed, 0 for a click
+        DevTimer                timer_;
+    };
 }
 
 // Exposed for the top-level catch and ALWAYS_ASSERT (see base/error.cpp).
@@ -148,6 +346,13 @@ void AfxSdlApp::initialise(int argc, char* argv[])
 
 bool AfxSdlApp::OSStartup ()
 {
+    // MACH_HEADLESS=1 runs the game for unattended tests: the window is never shown and
+    // the process stays a background app, so it cannot take focus from whatever is on
+    // screen. The GL context still works on the hidden window.
+    const bool headless = getenv( "MACH_HEADLESS" ) != NULL;
+    if( headless )
+        SDL_SetHint( SDL_HINT_MAC_BACKGROUND_APP, "1" );
+
     // Create window
     SDL_Init(SDL_INIT_VIDEO);
 
@@ -164,7 +369,8 @@ bool AfxSdlApp::OSStartup ()
 	pWindow_ = SDL_CreateWindow( name().c_str(),
 		winX, winY,
 		640, 480, // initial width and height
-		SDL_WINDOW_INPUT_FOCUS | SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN);
+		headless ? ( SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN )
+		         : ( SDL_WINDOW_INPUT_FOCUS | SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN ) );
 
 	if (pWindow_ == NULL)
 	{
@@ -192,9 +398,13 @@ void AfxSdlApp::coreLoop()
     // rate does not change how fast the game plays - it only bounds max FPS and frees the
     // CPU, which also steadies network polling. 60 FPS keeps input smooth (the sim itself
     // targets ~33 FPS internally).
-    const Uint32 maxFrameRate = 60;
+    // A headless test run draws to a hidden window, so it only needs enough frames to
+    // keep the sim ticking; a low cap keeps it from competing for the CPU and GPU.
+    const Uint32 maxFrameRate = getenv( "MACH_HEADLESS" ) != NULL ? 15 : 60;
     const Uint32 minFrameMs = 1000 / maxFrameRate;
     Uint32 lastFrameMs = SDL_GetTicks();
+
+    ScriptedClicks scriptedClicks;
 
     while (not isFinished())
     {
@@ -234,6 +444,19 @@ void AfxSdlApp::coreLoop()
         else
             callApp = true; //No messages waiting
 
+        DevButtonEvent scriptedEvent;
+        bool scriptedKey = false;
+        if( scriptedClicks.update( &scriptedEvent, &scriptedKey ) )
+        {
+            RecRecorder::instance().recordingAllowed( false );
+            if( scriptedKey )
+                DevSdlKeyboard::sdlInstance().wm_key( scriptedEvent );
+            else
+                DevMouse::instance().wm_button( scriptedEvent );
+            RecRecorder::instance().recordingAllowed( true );
+            callApp = true;
+        }
+
         // Let the client app do its thing.
 		// Note: this main loop will continue until SDL_QUIT is processed,
 		// however, the client's loopCycle() method will not be called
@@ -241,6 +464,7 @@ void AfxSdlApp::coreLoop()
         if (callApp && !finished_ && !finishing_)
         {
 			loopCycle();
+            scriptedClicks.appCycled();
             callApp = false;
 
             //Sleep off the remainder of the frame budget instead of spinning.

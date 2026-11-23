@@ -27,6 +27,8 @@
 #include "machphys/mcmovinf.hpp"
 #include "render/surfmgr.hpp"
 #include "machlog/network.hpp"
+#include "machlog/aitelem.hpp"
+#include "recorder/recorder.hpp"
 
 bool MachInGameScreen::doHandleKeyEvent( const GuiKeyEvent& e )
 {
@@ -51,6 +53,35 @@ bool MachInGameScreen::doHandleKeyEvent( const GuiKeyEvent& e )
 		if ( ( e.key() == DevKey::ESCAPE or e.key() == DevKey::SPACE ) and e.state() == Gui::PRESSED )
 		{
 			gameStateTimer_ = 0;
+		}
+	}
+
+	// Dev mode (MACH_DEV=1) fast-forward, to watch the AI: ] doubles the simulation speed (up
+	// to 16x), [ halves it (down to 1/4), \ returns to normal. Single player only, and not
+	// while the recorder runs: a replay must see the same clock as its recording.
+	if( not processed and e.state() == Gui::PRESSED and MachLogAITelemetry::devMode()
+		and not MachLogNetwork::instance().isNetworkGame()
+		and RecRecorder::instance().state() == RecRecorder::INACTIVE )
+	{
+		const int rightBracketKey = 0x1B;
+		const int leftBracketKey = 0x1A;
+		const int backslashKey = 0x2B;
+		SimManager& sim = SimManager::instance();
+
+		if( e.key() == rightBracketKey )
+		{
+			sim.speed( std::min( sim.speed() * 2.0, 16.0 ) );
+			processed = true;
+		}
+		else if( e.key() == leftBracketKey )
+		{
+			sim.speed( std::max( sim.speed() / 2.0, 0.25 ) );
+			processed = true;
+		}
+		else if( e.key() == backslashKey )
+		{
+			sim.speed( 1.0 );
+			processed = true;
 		}
 	}
 

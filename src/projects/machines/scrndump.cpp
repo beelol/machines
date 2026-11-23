@@ -11,7 +11,11 @@
 #include "stdlib/string.hpp"
 #include "system/pathname.hpp"
 
+#include <algorithm>
+#include <cstdlib>
+
 #include "device/keyboard.hpp"
+#include "device/timer.hpp"
 
 #include "recorder/recorder.hpp"
 
@@ -30,6 +34,25 @@ MachScreenDumper& MachScreenDumper::instance()
 
 void MachScreenDumper::update()
 {
+	// MACH_SHOT_EVERY=<secs>: save a frame every <secs>, so an unattended (MACH_HEADLESS)
+	// run can be looked at afterwards. Counted on the app timer, so MACH_RATE scales it.
+	// Frames go to MACH_SHOT_DIR (default: the current directory).
+	static const char* pEvery = getenv( "MACH_SHOT_EVERY" );
+	if( pEvery )
+	{
+		static const double every = std::max( 1.0, atof( pEvery ) );
+		static DevTimer timer;
+		static double nextShot = every;
+
+		dumpAction_ = IDLE;
+		if( timer.time() >= nextShot )
+		{
+			nextShot += every;
+			dumpAction_ = DUMPING;
+		}
+		return;
+	}
+
 	if(RecRecorder::instance().state() == RecRecorder::PLAYING)
 	{
 		if(dumpAction_ == IDLE)
@@ -54,8 +77,10 @@ void MachScreenDumper::dump()
 {
 	if(dumpAction_ == DUMPING)
 	{
-		RenSurface frontBuf = RenDevice::current()->frontSurface();
-		frontBuf.saveAsBmp(Ren::Rect(0, 0, frontBuf.width(), frontBuf.height()), filename());
+		// Read the back surface: it is the one every frame is drawn to, and unlike the
+		// front surface it already exists, so taking a shot creates nothing new.
+		RenSurface buf = RenDevice::current()->backSurface();
+		buf.saveAsBmp(Ren::Rect(0, 0, buf.width(), buf.height()), filename());
 
 		++minorVersion_;
 	}
@@ -64,7 +89,10 @@ void MachScreenDumper::dump()
 string MachScreenDumper::filename() const
 {
 	// Mac is for Machines **not** Ronald MacDonald.
-	string result("Dmp");
+	string result;
+	if( const char* pDir = getenv( "MACH_SHOT_DIR" ) )
+		result = string( pDir ) + "/";
+	result += "Dmp";
 
 	result += majorVersion_;
 

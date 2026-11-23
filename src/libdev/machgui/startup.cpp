@@ -283,6 +283,11 @@ MachGuiStartupScreens::~MachGuiStartupScreens()
 	CB_DEPIMPL(	MachGuiStartupData*, pStartupData_ );
 	CB_DEPIMPL( MachGuiDispositionChangeNotifiable*, pDispositionNotifiable_ );
 
+	// Delete the on-screen controls now, while pImpl_ is alive: each one unregisters itself
+	// through removeFocusCapableControl(). Left to ~GuiDisplayable they are deleted after
+	// pImpl_, which crashes any quit made with a menu still showing (e.g. closing the window).
+	deleteAllChildren();
+
 	//Bullet proof function - doesn't matter if notifiable has already been unregistered.
 	MachLogRaces::instance().unregisterDispositionChangeNotifiable( pDispositionNotifiable_ );
 	_DELETE( pDispositionNotifiable_ );
@@ -340,6 +345,17 @@ void MachGuiStartupScreens::loopCycle()
 		{
 			jumped = true;
 			switchContext( CTX_SKIRMISH );
+			return;
+		}
+
+		// MACH_AUTO_START=1 (with MACH_AUTO_SKIRMISH) also presses OK on the skirmish
+		// screen, starting a game with the saved settings. Used by unattended test runs.
+		static const bool autoStart = getenv( "MACH_AUTO_START" ) != NULL;
+		static bool started = false;
+		if( autoStart and jumped and not started and context_ == CTX_SKIRMISH )
+		{
+			started = true;
+			buttonAction( BE_OK );
 			return;
 		}
 	}
@@ -635,6 +651,7 @@ void MachGuiStartupScreens::switchGuiRootToSkirmishGame()
 		MachLogGameCreationData::PlayerCreationData pcd;
 		pcd.type_ = MachLog::NOT_DEFINED;
 		pcd.colour_ = i;
+		pcd.difficulty_ = startupData()->aiDifficulty();
 		creationData.push_back( pcd );
 	}
 	int numberOfAIRaces = startupData()->numPlayers() - 1;
@@ -785,6 +802,7 @@ void MachGuiStartupScreens::switchGuiRootToMultiGame()
 		MachLogGameCreationData::PlayerCreationData pcd;
 		pcd.type_ = MachLog::NOT_DEFINED;
 		pcd.colour_ = i;
+		pcd.difficulty_ = startupData()->aiDifficulty();
 		creationData.push_back( pcd );
 	}
 

@@ -57,6 +57,7 @@ void debugTiming( const char* text, bool startTiming )
 SDLApp::SDLApp():
 	winWidth_(400),
 	winHeight_(300),
+	runTime_( 0 ),
     pDisplay_( NULL ),
     pRoot_( NULL ),
 	pKeyboardFocus_( NULL ),

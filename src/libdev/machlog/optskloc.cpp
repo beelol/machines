@@ -122,13 +122,19 @@ PhysRelativeTime MachLogTaskLocateOperation::doUpdate( )
 	MATHEX_SCALAR rangeClosest = 1000000000;
 	MachLogPlanet::Sites::const_iterator i =  MachLogPlanet::instance().sites().begin();
 	MachLogPlanet::Sites::const_iterator j =  MachLogPlanet::instance().sites().begin();
+	const MachLogAIController& aiController = MachLogRaces::instance().AIController( pActor_->race() );
 	MexPoint2d checkFromPos = pActor_->hasCommander() ? pActor_->commander().position() : pActor_->machines().front()->position();
 	for( ; j != MachLogPlanet::instance().sites().end(); ++j )
 	{
 		found = not (*j)->hasBeenDiscovered();
 		range = checkFromPos.euclidianDistance( (*j)->position() );
 		HAL_STREAM(" checking mineral sites range " << range << " amount of ore " << (*j)->amountOfOre() << std::endl );
-		if( found and range < rangeClosest and (*j)->amountOfOre() > 0 and range < maxRangeFromPod_ )
+
+		//A site this AI already knows about (difficulty tier map knowledge) is worth the trip
+		//however far away it is; anything else must be within the squad's own search range.
+		const bool withinReach = range < maxRangeFromPod_ or aiController.knowsMineralSiteAt( (*j)->position() );
+
+		if( found and range < rangeClosest and (*j)->amountOfOre() > 0 and withinReach )
 		{
 			HAL_STREAM("  saving this one for later...\n" );
 			rangeClosest = range;
@@ -191,8 +197,10 @@ bool MachLogTaskLocateOperation::setCompleteState()
 				++totalPossibleToDiscover_;
 			else
 			{
+				//Known sites count as reachable too, matching the target choice in doUpdate.
 				MexPoint3d podPosition( MachLogRaces::instance().pods( pActor_->race() ).front()->position() );
-				if( podPosition.euclidianDistance( (*i)->position() ) < maxRangeFromPod_ )
+				if( podPosition.euclidianDistance( (*i)->position() ) < maxRangeFromPod_
+					or MachLogRaces::instance().AIController( pActor_->race() ).knowsMineralSiteAt( (*i)->position() ) )
 					++totalPossibleToDiscover_;
 			}
 		}

@@ -7,13 +7,21 @@
 
 #include "machlog/internal/cntrlaii.hpp"
 #include "machlog/produnit.hpp"
+#include "machlog/aidifdat.hpp"
 
 PER_DEFINE_PERSISTENT( MachLogAIStrategicProductionUnit );
 PER_DEFINE_PERSISTENT( MachLogAIControllerImpl );
 
-MachLogAIControllerImpl::MachLogAIControllerImpl( const string& AIStrategicRules )
+MachLogAIControllerImpl::MachLogAIControllerImpl( const string& AIStrategicRules, MachLog::AIDifficulty difficulty )
 :	rules_( AIStrategicRules ),
-    researchInterest_( MachLogAIController::HARDWARE )
+    researchInterest_( MachLogAIController::HARDWARE ),
+    difficulty_( difficulty ),
+    nextEconomyReviewTime_( 0.0 ),
+    nextScoutReviewTime_( 0.0 ),
+    prevBMUs_( 0 ),
+    reservedBMUs_( 0 ),
+    nextMineReviewTime_( 0.0 ),
+    pBrain_( NULL )
 {
 
     TEST_INVARIANT;
@@ -58,9 +66,27 @@ void perRead( PerIstream& istr, MachLogAIControllerImpl& actorImpl )
 	istr >> actorImpl.checkForDynamicAllies_;
 	istr >> actorImpl.nextAllyUpdateTime_;	
 	actorImpl.researchInterest_ = MachLogAIController::HARDWARE;
+	// The tier travels in rules_ as a "?tier=<NAME>" suffix; a campaign AI's (and an old
+	// save's) rules_ has none and it gets the original rules again.
+	actorImpl.difficulty_ = MachLogAIDifficultyData::tierOfRules( actorImpl.rules_ );
+	// Transient adaptive bookkeeping: reset on load, re-derived next review tick.
+	actorImpl.nextEconomyReviewTime_ = 0.0;
+	actorImpl.nextScoutReviewTime_ = 0.0;
+	actorImpl.prevBMUs_ = 0;
+	actorImpl.reservedBMUs_ = 0;
+	actorImpl.nextMineReviewTime_ = 0.0;
+	// The brain is created by MachLogAIController's perRead, which knows the controller.
+	actorImpl.pBrain_ = NULL;
 }
 
 MachLogAIControllerImpl::MachLogAIControllerImpl( PerConstructor )
+:	difficulty_( MachLog::AI_DIFFICULTY_ORIGINAL ),
+    nextEconomyReviewTime_( 0.0 ),
+    nextScoutReviewTime_( 0.0 ),
+    prevBMUs_( 0 ),
+    reservedBMUs_( 0 ),
+    nextMineReviewTime_( 0.0 ),
+    pBrain_( NULL )
 {
 }
 

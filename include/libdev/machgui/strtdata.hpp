@@ -80,6 +80,7 @@ public:
 		int 						numPlayers_;
 		MachPhys::Race 				playerRace_;
 		MachLog::TechnologyLevel 	techLevel_;
+		MachLog::AIDifficulty		aiDifficulty_;
 		ulong						randomStartsSeed_;
 		bool 						broadcastAlliances_;
 		bool						disableFirstPerson_;
@@ -228,6 +229,11 @@ public:
 	void techLevel( const string& );
 	MachLog::TechnologyLevel techLevel() const;
 	string techLevelStr() const;
+
+	void aiDifficulty( MachLog::AIDifficulty );
+	void aiDifficulty( const string& );
+	MachLog::AIDifficulty aiDifficulty() const;
+	string aiDifficultyStr() const;
 
 	// Get/set player race for a skirmish game.
 	void playerRace( MachPhys::Race );

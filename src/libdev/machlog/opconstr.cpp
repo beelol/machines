@@ -26,6 +26,7 @@
 #include "machlog/mcmotseq.hpp"
 #include "machlog/move.hpp"
 #include "machlog/races.hpp"
+#include "machlog/cntrl_ai.hpp"
 #include "machlog/planet.hpp"
 #include "machlog/spacial.hpp"
 
@@ -68,6 +69,20 @@ PhysRelativeTime MachLogConstructOperation::interactWithBuilding()
 			amountToAdd = pUnfinishedConstruction->objectData().cost() - pUnfinishedConstruction->constructedUnits();
 			
 		amountToAdd = MachLogRaces::instance().smartSubtractBMUs( pConstructorGuy->race(), amountToAdd );
+
+		// A tiered AI whose economy collapsed still makes 1 BMU of progress on a mine or smelter
+		// when broke (RECOVER_STIPEND), as the original AI's factory subsidy does for machines.
+		// ORIGINAL AIs have no brain, so this never applies to them.
+		if( amountToAdd == 0
+			and MachLogRaces::instance().controller( pConstructorGuy->race() ).type() == MachLogController::AI_CONTROLLER
+			and not MachLogRaces::instance().inSpecialActorUpdate() )
+		{
+			const MachLogAIController& aiController =
+				_STATIC_CAST( const MachLogAIController&, MachLogRaces::instance().controller( pConstructorGuy->race() ) );
+			if( aiController.difficulty() != MachLog::AI_DIFFICULTY_ORIGINAL
+				and aiController.grantsEconomyStipend( pUnfinishedConstruction->objectType() ) )
+				amountToAdd = 1;
+		}
 
 		pUnfinishedConstruction->advanceConstructionState( amountToAdd );
 		

@@ -26,8 +26,9 @@ class MachLogGameCreationData
 public:
 
 	struct PlayerCreationData {
-		MachLog::PlayerType	type_;
-		MachPhys::Race		colour_;
+		MachLog::PlayerType		type_;
+		MachPhys::Race			colour_;
+		MachLog::AIDifficulty	difficulty_;
 	};
 
 	friend ostream& operator<<( ostream&, const PlayerCreationData& );

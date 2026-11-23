@@ -18,6 +18,7 @@
 #define _MACHLOG_SQUAD_HPP
 
 #include "base/base.hpp"
+#include "ctl/vector.hpp"
 #include "machlog/actor.hpp"
 
 class MachLogMachine;
@@ -62,6 +63,12 @@ public:
 
 	void addDesiredMachine( MachLogProductionUnit*, int number );
 	void removeAllDesiredMachines();
+	// Read-only views for a tiered AI's commander brain: the machines the script asks for
+	// (0 once DO has retired the squad), and the first one still missing (false if none).
+	int totalDesiredMachines() const;
+	bool firstMissingMachine( MachLogProductionUnit* ) const;
+	// Every desired machine still missing, in script order (one entry per kind).
+	void missingMachines( ctl_vector< MachLogProductionUnit >* ) const;
 //	const MachLogSquadron::DesiredMachines& desiredMachines() const;
 
 	// sets the virtual defcon to all machines to DEFCON_HIGH for a short period.
@@ -97,6 +104,9 @@ private:
 	typedef ctl_pvector< DesiredMachineData >	DesiredMachineList;
 
 	bool checkIfMachineMissing( MachLogProductionUnit* ) const;
+	bool mayRequestMachine() const;
+	// Tiered AI only: the brain may swap the machine about to be requested (see MachLogAIBrain).
+	void leanMachineRequest( MachLogProductionUnit* ) const;
 
 	MachLogSquadronImpl*				pImpl_;
 };

@@ -53,6 +53,8 @@
 #include "machlog/spacial.hpp"
 #include "machlog/stats.hpp"
 #include "machlog/cntrl.hpp"
+#include "machlog/cntrl_ai.hpp"
+#include "machlog/aidifdat.hpp"
 
 #include "system/metafile.hpp"
 #include "system/metaistr.hpp"
@@ -274,7 +276,23 @@ PhysRelativeTime MachLogFactory::update( const PhysRelativeTime&, MATHEX_SCALAR 
 
 			int roundedOffAmountToAdd = 0;
 
-			if( current->amountBuilt() < cost )
+			// A tiered AI's commander brain may hold this kind of production for now (to keep
+			// money for mines and carriers): then the factory draws nothing this update. ORIGINAL
+			// AIs have no brain and never hold, so they take the original path below.
+			bool productionHeld = false;
+			if( MachLogRaces::instance().controller( race() ).type() == MachLogController::AI_CONTROLLER )
+			{
+				const MachLogAIController& aiController =
+					_STATIC_CAST( const MachLogAIController&, MachLogRaces::instance().controller( race() ) );
+				productionHeld = aiController.difficulty() != MachLog::AI_DIFFICULTY_ORIGINAL
+					and aiController.holdsProduction( current->type() );
+				// Held time earns no build credit, or the unit would be paid for in one lump
+				// when the hold ends.
+				if( productionHeld )
+					lastUpdateTime_ = timeNow;
+			}
+
+			if( current->amountBuilt() < cost and not productionHeld )
 			{
 				//check for storage here....
 				float amountToAdd = ( timeNow - lastUpdateTime_ ) * data().buildRate() / 60.0;
@@ -290,10 +308,22 @@ PhysRelativeTime MachLogFactory::update( const PhysRelativeTime&, MATHEX_SCALAR 
 				//Cheat for the AI (since it is so stupid) - basically enabling them to add at least one BMU
 				//irrespective of amount stored away - note that specialActorUpdate has to be checked so you don't
 				//get the instance build bug.
+				//Gated by the difficulty chart: only tiers whose SUBSIDY_CHEAT is ON (Easy) get the free
+				//BMU. Medium/Hard must actually pay, which turns the existing gradual-spend logic into a
+				//self-limiting budget - a build the AI cannot afford simply stalls until income arrives.
 				if( roundedOffAmountToAdd == 0 and
 					MachLogRaces::instance().controller( race() ).type() == MachLogController::AI_CONTROLLER and
 					not MachLogRaces::instance().inSpecialActorUpdate() )
-					roundedOffAmountToAdd = 1;
+				{
+					const MachLogAIController& aiController =
+						_STATIC_CAST( const MachLogAIController&, MachLogRaces::instance().controller( race() ) );
+					// A campaign AI (no tier) always gets it, as in the original game. A tiered AI
+					// whose economy collapsed gets it for economy machines (RECOVER_STIPEND).
+					if( aiController.difficulty() == MachLog::AI_DIFFICULTY_ORIGINAL
+						or MachLogAIDifficultyData::instance().params( aiController.difficulty() ).subsidyCheat_
+						or aiController.grantsEconomyStipend( current->type() ) )
+						roundedOffAmountToAdd = 1;
+				}
 
 				current->amountBuilt( current->amountBuilt() + roundedOffAmountToAdd );
 				amountBuilt( current->amountBuilt() );

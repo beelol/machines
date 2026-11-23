@@ -206,6 +206,18 @@ ostream& operator<<( ostream& o, const MachLog::TechnologyLevel& techLevel )
 	return o;
 }
 
+ostream& operator<<( ostream& o, const MachLog::AIDifficulty& difficulty )
+{
+	switch( difficulty )
+	{
+		case MachLog::AI_DIFFICULTY_EASY: o << "AI_DIFFICULTY_EASY"; break;
+		case MachLog::AI_DIFFICULTY_MEDIUM: o << "AI_DIFFICULTY_MEDIUM"; break;
+		case MachLog::AI_DIFFICULTY_HARD: o << "AI_DIFFICULTY_HARD"; break;
+		case MachLog::AI_DIFFICULTY_ORIGINAL: o << "AI_DIFFICULTY_ORIGINAL"; break;
+	}
+	return o;
+}
+
 ostream& operator<<( ostream& o, const MachLog::VictoryCondition& victory )
 {
 	switch( victory )

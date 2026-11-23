@@ -14,15 +14,20 @@
 
 #include "base/base.hpp"
 #include "machlog/cntrl_ai.hpp"
+#include "machlog/machlog.hpp"
+#include "machphys/machphys.hpp"
 #include "ctl/list.hpp"
 #include "ctl/pvector.hpp"
+#include "ctl/vector.hpp"
 #include "stdlib/string.hpp"
+
+class MachLogAIBrain;
 
 class MachLogAIControllerImpl
 // Canonical form revoked
 {
 public:
-    MachLogAIControllerImpl( const string& rules );
+    MachLogAIControllerImpl( const string& rules, MachLog::AIDifficulty difficulty );
     ~MachLogAIControllerImpl();
 
     void CLASS_INVARIANT;
@@ -45,6 +50,24 @@ private:
 	MachLogAIController::DesiredMachineList					desiredMachineList_;
 	bool													checkForDynamicAllies_;
 	PhysAbsoluteTime										nextAllyUpdateTime_;
+
+	// Difficulty tier for this AI player (AI_DIFFICULTY_ORIGINAL for campaign AIs).
+	// Not saved as a field: a tiered AI's rules_ carries it as a "?tier=<NAME>" suffix
+	// (ORIGINAL's rules_ is the plain path), so the save format is the original game's.
+	// All other adaptive state below is transient bookkeeping (reset in perRead).
+	MachLog::AIDifficulty									difficulty_;
+	PhysAbsoluteTime										nextEconomyReviewTime_;
+	PhysAbsoluteTime										nextScoutReviewTime_;
+	MachPhys::BuildingMaterialUnits							prevBMUs_;
+	MachPhys::BuildingMaterialUnits							reservedBMUs_;
+	// Parallel to MachLogPlanet::instance().sites(): sites this AI believes it
+	// knows. Seeded lazily per difficulty (see MachLogAIController::update).
+	ctl_vector< bool >										knownSite_;
+	// Mine requests keep a 15s cadence while a tiered AI's update() runs every 5s.
+	PhysAbsoluteTime										nextMineReviewTime_;
+	// The commander brain: tiered AIs only, NULL for ORIGINAL. Transient: never saved,
+	// created afresh (in BOOTSTRAP) after a load.
+	MachLogAIBrain*											pBrain_;
 
 };
 

@@ -390,6 +390,7 @@ bool MachGuiCtxSettings::okayToSwitchContext()
 		pStartupScreens_->startupData()->victoryCondition( pVictorySelector_->text() );
 	    pStartupScreens_->startupData()->numPlayers( pSelectedScenario_->maxPlayers() );
 		pStartupScreens_->startupData()->techLevel( pTechLevelSelector_->text() );
+		pStartupScreens_->startupData()->aiDifficulty( pAIDifficultySelector_->text() );
 		pStartupScreens_->startupData()->broadcastAlliances( pAlliancesSelector_->text() );
 		pStartupScreens_->startupData()->disableFirstPerson( pDisableFirstPersonSelector_->text() );
 
@@ -452,6 +453,10 @@ void MachGuiCtxSettings::initSettings()
  	// Add "tech level" setting...
 	addSetting( pTechLevelSelector_, IDS_MENU_STARTINGTECHLEVEL, 4, IDS_MENU_DEFAULT, IDS_MENU_TECHLEVELLOW, IDS_MENU_TECHLEVELMED, IDS_MENU_TECHLEVELHIGH );
 	pTechLevelSelector_->text( pStartupScreens_->startupData()->techLevelStr() );
+
+	// Add "AI difficulty" setting...
+	addSetting( pAIDifficultySelector_, IDS_MENU_AIDIFFICULTY, 3, IDS_MENU_AIDIFFICULTYEASY, IDS_MENU_AIDIFFICULTYMED, IDS_MENU_AIDIFFICULTYHARD );
+	pAIDifficultySelector_->text( pStartupScreens_->startupData()->aiDifficultyStr() );
 
 	// Add "broadcast alliances" setting...
 	addSetting( pAlliancesSelector_, IDS_MENU_BROADCAST_ALLIANCE, 2, IDS_MENU_ON, IDS_MENU_OFF );

@@ -32,6 +32,11 @@ public:
     static MachPhysWeapon* newWeapon( MachPhys::WeaponType type, MachPhys::Mounting mounting,
                                       W4dEntity* pParent, const MexTransform3d& localTransform );
 
+    //The weapons of combo: fills aTypes/aMountings and returns how many (at most N_MOUNTINGS).
+    //The table fitWeapons() mounts from.
+    static int comboWeapons( MachPhys::WeaponCombo combo, MachPhys::WeaponType aTypes[MachPhys::N_MOUNTINGS],
+                             MachPhys::Mounting aMountings[MachPhys::N_MOUNTINGS] );
+
     //Constructs and mounts the weapons defined by combo onto pMachine/pAttacker.
     static void fitWeapons( MachPhysMachine* pMachine, MachPhysCanAttack* pAttacker,
                             MachPhys::WeaponCombo combo );

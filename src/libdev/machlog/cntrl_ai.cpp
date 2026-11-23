@@ -12,6 +12,9 @@
 #include "system/metafile.hpp"
 #include "system/metaistr.hpp"
 #include <memory>
+#include <cstdlib>
+#include <cmath>
+#include <iostream>
 
 #include "utility/linetok.hpp"
 
@@ -32,6 +35,9 @@
 
 #include "machlog/cntrl_ai.hpp"
 #include "machlog/internal/cntrlaii.hpp"
+#include "machlog/aidifdat.hpp"
+#include "machlog/aibrain.hpp"
+#include "machlog/aitelem.hpp"
 
 #include "machlog/aggressr.hpp"
 #include "machlog/administ.hpp"
@@ -62,6 +68,7 @@
 #include "machlog/oreholo.hpp"
 #include "machlog/spacial.hpp"
 #include "machlog/score.hpp"
+#include "machlog/pod.hpp"
 
 
 /* //////////////////////////////////////////////////////////////// */
@@ -74,21 +81,39 @@
 	CB_DEPIMPL( MachLogAIController::ProductionList			,constructionProductionList_) \
 	CB_DEPIMPL( MachLogAIController::DesiredMachineList		,desiredMachineList_ ) \
 	CB_DEPIMPL( bool										,checkForDynamicAllies_ ) \
-	CB_DEPIMPL( PhysAbsoluteTime							,nextAllyUpdateTime_ );
+	CB_DEPIMPL( PhysAbsoluteTime							,nextAllyUpdateTime_ ) \
+	CB_DEPIMPL( MachLog::AIDifficulty						,difficulty_ ) \
+	CB_DEPIMPL( PhysAbsoluteTime							,nextEconomyReviewTime_ ) \
+	CB_DEPIMPL( PhysAbsoluteTime							,nextScoutReviewTime_ ) \
+	CB_DEPIMPL( MachPhys::BuildingMaterialUnits				,prevBMUs_ ) \
+	CB_DEPIMPL( MachPhys::BuildingMaterialUnits				,reservedBMUs_ ) \
+	CB_DEPIMPL( ctl_vector< bool >							,knownSite_ ) \
+	CB_DEPIMPL( PhysAbsoluteTime							,nextMineReviewTime_ ) \
+	CB_DEPIMPL( MachLogAIBrain*								,pBrain_ );
 
 PER_DEFINE_PERSISTENT( MachLogAIController );
 PER_DEFINE_PERSISTENT( DesiredMachineData );
 
-MachLogAIController::MachLogAIController( MachLogRace* logRace, W4dEntity* pPhysObject, const string& AIStrategicRules )
+MachLogAIController::MachLogAIController( MachLogRace* logRace, W4dEntity* pPhysObject, const string& AIStrategicRules, MachLog::AIDifficulty difficulty )
   : MachLogController( logRace, pPhysObject, MachLogController::AI_CONTROLLER ),
-	pImpl_( _NEW ( MachLogAIControllerImpl( AIStrategicRules ) ) )
+	pImpl_( _NEW ( MachLogAIControllerImpl( AIStrategicRules, difficulty ) ) )
 {
 	//the rules length CAN legitimately be zero length from the persistence mechanism.
 	CB_MachLogAIController_DEPIMPL();
 	checkForDynamicAllies_ = false;
 	nextAllyUpdateTime_ = SimManager::instance().currentTime() + allyUpdateInterval();
+	// A tiered AI keeps its tier in its persisted rules string; ORIGINAL keeps the plain path.
+	rules_ = MachLogAIDifficultyData::rulesWithTier( rules_, difficulty_ );
 	if( rules_.length() > 0 )
-		readRules( SysPathName( rules_ ) );
+		readRules( SysPathName( MachLogAIDifficultyData::scriptPathOfRules( rules_ ) ) );
+	createBrainIfTiered();
+}
+
+void MachLogAIController::createBrainIfTiered()
+{
+	CB_MachLogAIController_DEPIMPL();
+	if( difficulty_ != MachLog::AI_DIFFICULTY_ORIGINAL and pBrain_ == NULL )
+		pBrain_ = _NEW( MachLogAIBrain( this, difficulty_ ) );
 }
 
 MachLogAIController::~MachLogAIController()
@@ -112,7 +137,74 @@ MachLogAIController::~MachLogAIController()
 		_DELETE( strategicProductionList_.back() );
 		strategicProductionList_.erase( strategicProductionList_.end() - 1 );
 	}
+	_DELETE( pBrain_ );
 	_DELETE( pImpl_ );
+}
+
+/* //////////////////////////////////////////////////////////////// */
+
+MachLog::AIDifficulty MachLogAIController::difficulty() const
+{
+	CB_MachLogAIController_DEPIMPL();
+	return difficulty_;
+}
+
+string MachLogAIController::scriptPath() const
+{
+	CB_MachLogAIController_DEPIMPL();
+	return MachLogAIDifficultyData::scriptPathOfRules( rules_ );
+}
+
+bool MachLogAIController::holdsProduction( MachLog::ObjectType type ) const
+{
+	CB_MachLogAIController_DEPIMPL();
+	return pBrain_ != NULL and pBrain_->holdsProduction( type );
+}
+
+bool MachLogAIController::attackGateOpen() const
+{
+	CB_MachLogAIController_DEPIMPL();
+	return pBrain_ == NULL or pBrain_->attackGateOpen();
+}
+
+bool MachLogAIController::holdsResearch() const
+{
+	CB_MachLogAIController_DEPIMPL();
+	return pBrain_ != NULL and pBrain_->holdsResearch();
+}
+
+bool MachLogAIController::grantsEconomyStipend( MachLog::ObjectType type ) const
+{
+	CB_MachLogAIController_DEPIMPL();
+	return pBrain_ != NULL and pBrain_->grantsEconomyStipend( type );
+}
+
+bool MachLogAIController::squadMayRequestMachine( int squadIndex ) const
+{
+	CB_MachLogAIController_DEPIMPL();
+	return pBrain_ == NULL or pBrain_->squadMayRequestMachine( squadIndex );
+}
+
+const MachLogAIBrain* MachLogAIController::brain() const
+{
+	CB_MachLogAIController_DEPIMPL();
+	return pBrain_;
+}
+
+MachLogAIBrain* MachLogAIController::brain()
+{
+	CB_MachLogAIController_DEPIMPL();
+	return pBrain_;
+}
+
+size_t MachLogAIController::nKnownMineralSites() const
+{
+	const MachLogPlanet::Sites& sites = MachLogPlanet::instance().sites();
+	size_t nKnown = 0;
+	for( size_t idx = 0; idx != sites.size(); ++idx )
+		if( isSiteKnown( idx ) )
+			++nKnown;
+	return nKnown;
 }
 
 /* //////////////////////////////////////////////////////////////// */
@@ -269,67 +361,426 @@ PhysRelativeTime MachLogAIController::update( const PhysRelativeTime&, MATHEX_SC
 		}
 	}
 
-	MachLogPlanet::Sites::const_iterator i =  MachLogPlanet::instance().sites().begin();
-	for( ; i != MachLogPlanet::instance().sites().end(); ++i )
+	const MachLogPlanet::Sites& sites = MachLogPlanet::instance().sites();
+
+	// Mine queue figures for the trace line below (tiered AIs only).
+	size_t nQueuedMines = 0;
+	size_t nBlockedMines = 0;
+	size_t nMineCandidates = 0;
+	bool queuedMine = false;
+
+	if( difficulty_ == MachLog::AI_DIFFICULTY_ORIGINAL )
 	{
-		// not worth building a mine on a site that only has 100 BMUs' worth of ore - it'd cost 50BMUs just
-		// to build the cheapest type of mine!
-
-		const MachLogMineralSite* pSite = (*i);
-		if( pSite->hasBeenDiscoveredBy( myRace ) and pSite->amountOfOre() > 100 )
+		// No tier (campaign AIs): the original game's mine requests, kept exactly as they were.
+		MachLogPlanet::Sites::const_iterator i =  MachLogPlanet::instance().sites().begin();
+		for( ; i != MachLogPlanet::instance().sites().end(); ++i )
 		{
-			MexPoint2d p( pSite->position().x(), pSite->position().y() );
-			if( not hasMineOnSite( p ) )
+			// not worth building a mine on a site that only has 100 BMUs' worth of ore - it'd cost 50BMUs just
+			// to build the cheapest type of mine!
+
+			const MachLogMineralSite* pSite = (*i);
+			if( pSite->hasBeenDiscoveredBy( myRace ) and pSite->amountOfOre() > 100 )
 			{
-				if( not mineSiteIsOccupied( pSite->position() ) )
+				MexPoint2d p( pSite->position().x(), pSite->position().y() );
+				if( not hasMineOnSite( p ) )
 				{
-					// deleteHolographAtPosition( pSite->position() );
-					MachLogRace* pRace = &races.race( myRace );
-
-					// what type of mine is most appropriate here?
-					// Take into account our highest tech level mine available,
-					// the funds we have available and whether or not the outlay for the mine
-					// is worth it considering the BMUs left in the mineral deposit
-
-					const MachLogConstructionTree& consTree = races.constructionTree();
-
-					int highestHWLevel = 1;
-
-					MachPhys::BuildingMaterialUnits bmusAvailable = races.nBuildingMaterialUnits( myRace );
-
-					MachPhys::BuildingMaterialUnits costOfLevel3Mine = MachPhysData::instance().mineData( 3 ).cost();
-					MachPhys::BuildingMaterialUnits costOfLevel5Mine = MachPhysData::instance().mineData( 5 ).cost();
-
-					if( consTree.activated( myRace, MachLog::MINE, 0, 3 )
-						and	pSite->amountOfOre() >= costOfLevel3Mine * 3
-						and bmusAvailable > costOfLevel3Mine * 0.8  )	// must have most of the dosh already available
+					if( not mineSiteIsOccupied( pSite->position() ) )
 					{
-						highestHWLevel = 3;
+						// deleteHolographAtPosition( pSite->position() );
+						MachLogRace* pRace = &races.race( myRace );
+
+						// what type of mine is most appropriate here?
+						// Take into account our highest tech level mine available,
+						// the funds we have available and whether or not the outlay for the mine
+						// is worth it considering the BMUs left in the mineral deposit
+
+						const MachLogConstructionTree& consTree = races.constructionTree();
+
+						int highestHWLevel = 1;
+
+						MachPhys::BuildingMaterialUnits bmusAvailable = races.nBuildingMaterialUnits( myRace );
+
+						MachPhys::BuildingMaterialUnits costOfLevel3Mine = MachPhysData::instance().mineData( 3 ).cost();
+						MachPhys::BuildingMaterialUnits costOfLevel5Mine = MachPhysData::instance().mineData( 5 ).cost();
+
+						if( consTree.activated( myRace, MachLog::MINE, 0, 3 )
+							and	pSite->amountOfOre() >= costOfLevel3Mine * 3
+							and bmusAvailable > costOfLevel3Mine * 0.8  )	// must have most of the dosh already available
+						{
+							highestHWLevel = 3;
+						}
+
+						if( consTree.activated( myRace, MachLog::MINE, 0, 5 )
+							and	pSite->amountOfOre() >= costOfLevel5Mine * 3
+							and bmusAvailable > costOfLevel5Mine * 0.8 )		// must have most of the dosh already available
+						{
+							highestHWLevel = 5;
+						}
+
+						MachLogProductionUnit* pProd = _NEW( MachLogProductionUnit( MachLog::MINE, 0, highestHWLevel, 0, 1 ) );
+						MexTransform3d trans( pSite->position() );
+						pProd->globalTransform( trans );
+
+						addUniqueConstructionProductionUnit( pProd );
 					}
-
-					if( consTree.activated( myRace, MachLog::MINE, 0, 5 )
-						and	pSite->amountOfOre() >= costOfLevel5Mine * 3
-						and bmusAvailable > costOfLevel5Mine * 0.8 )		// must have most of the dosh already available
-					{
-						highestHWLevel = 5;
-					}
-
-					MachLogProductionUnit* pProd = _NEW( MachLogProductionUnit( MachLog::MINE, 0, highestHWLevel, 0, 1 ) );
-					MexTransform3d trans( pSite->position() );
-					pProd->globalTransform( trans );
-
-					addUniqueConstructionProductionUnit( pProd );
 				}
 			}
 		}
 	}
+	else
+	{
+		// A tiered AI's commander brain ticks every 5s; its mine requests keep the 15s cadence.
+		interval = 5.0;
+		if( timeNow >= nextMineReviewTime_ )
+		{
+			nextMineReviewTime_ = timeNow + 15.0;
+
+			// Establish which mineral sites this AI knows about, per its difficulty tier. Its
+			// locate squads are sent to those however far they are (MachLogTaskLocateOperation).
+			seedKnownSitesIfNeeded();
+			const MachLogAIDifficultyData::TierParams& tierParams =
+				MachLogAIDifficultyData::instance().params( difficulty_ );
+
+			// Ask for new mines a couple at a time, nearest known site first. A mine request
+			// outranks the scenario's base buildings, so queueing every known site at once (Hard
+			// knows the whole map) left the constructors building nothing but mines.
+			// Only requests that can still be placed count: a blocked one is never taken, and
+			// letting it hold a slot would stop this AI ever getting a mine.
+			// The tier's first PRIORITY_MINES mines (every mine while the brain is in RECOVER) keep
+			// that rank, so income starts before the opening money runs out. Later mines are queued
+			// level with the base buildings, which come first in the list, so they only fill in when
+			// no base building can be placed. The brain re-ranks the queue every tick.
+			const size_t maxQueuedMines = 2;
+			for( ProductionList::const_iterator i = constructionProductionList_.begin(); i != constructionProductionList_.end(); ++i )
+				if( (*i)->type() == MachLog::MINE )
+				{
+					if( MachLogTaskConstructOperation::couldPlaceConstruction( **i ) )
+						++nQueuedMines;
+					else
+						++nBlockedMines;
+				}
+
+			const bool havePod = races.pods( myRace ).size() > 0;
+			MexPoint2d podPos;
+			if( havePod )
+			{
+				const MexPoint3d& pp = races.pods( myRace ).front()->position();
+				podPos = MexPoint2d( pp.x(), pp.y() );
+			}
+
+			struct MineCandidate
+			{
+				const MachLogMineralSite*	pSite_;
+				MATHEX_SCALAR				sqrDistance_;
+				int							hwLevel_;
+			};
+			ctl_vector< MineCandidate > candidates;
+			candidates.reserve( 16 );
+
+			for( size_t siteIndex = 0; nQueuedMines < maxQueuedMines and siteIndex != sites.size(); ++siteIndex )
+			{
+				// not worth building a mine on a site that only has 100 BMUs' worth of ore - it'd cost 50BMUs just
+				// to build the cheapest type of mine!
+
+				const MachLogMineralSite* pSite = sites[ siteIndex ];
+				// A mine needs a site one of our own locators has surveyed. Knowing about a site
+				// (see knowsMineralSiteAt) only tells the locators where to go.
+				if( pSite->hasBeenDiscoveredBy( myRace ) and pSite->amountOfOre() > 100 )
+				{
+					MexPoint2d p( pSite->position().x(), pSite->position().y() );
+
+					bool alreadyQueued = false;
+					for( ProductionList::const_iterator i = constructionProductionList_.begin(); i != constructionProductionList_.end() and not alreadyQueued; ++i )
+						if( (*i)->type() == MachLog::MINE
+							and (*i)->globalTransform().position().sqrEuclidianDistance( pSite->position() ) < 1.0 )
+							alreadyQueued = true;
+
+					if( not alreadyQueued and not hasMineOnSite( p ) )
+					{
+						if( not mineSiteIsOccupied( pSite->position() ) )
+						{
+							// deleteHolographAtPosition( pSite->position() );
+							MachLogRace* pRace = &races.race( myRace );
+
+							// what type of mine is most appropriate here?
+							// Take into account our highest tech level mine available,
+							// the funds we have available and whether or not the outlay for the mine
+							// is worth it considering the BMUs left in the mineral deposit
+
+							const MachLogConstructionTree& consTree = races.constructionTree();
+
+							int highestHWLevel = 1;
+
+							MachPhys::BuildingMaterialUnits bmusAvailable = races.nBuildingMaterialUnits( myRace );
+
+							MachPhys::BuildingMaterialUnits costOfLevel1Mine = MachPhysData::instance().mineData( 1 ).cost();
+							MachPhys::BuildingMaterialUnits costOfLevel3Mine = MachPhysData::instance().mineData( 3 ).cost();
+							MachPhys::BuildingMaterialUnits costOfLevel5Mine = MachPhysData::instance().mineData( 5 ).cost();
+
+							if( consTree.activated( myRace, MachLog::MINE, 0, 3 )
+								and	pSite->amountOfOre() >= costOfLevel3Mine * 3
+								and bmusAvailable > costOfLevel3Mine * 0.8  )	// must have most of the dosh already available
+							{
+								highestHWLevel = 3;
+							}
+
+							if( consTree.activated( myRace, MachLog::MINE, 0, 5 )
+								and	pSite->amountOfOre() >= costOfLevel5Mine * 3
+								and bmusAvailable > costOfLevel5Mine * 0.8 )		// must have most of the dosh already available
+							{
+								highestHWLevel = 5;
+							}
+
+							// Budgeting: for tiers with no subsidy safety-net, don't tie up a constructor on a
+							// mine we cannot substantially afford. Hard (subsidy off but aggressive) still expands
+							// eagerly; the cheaper tiers wait until they hold most of the level-1 outlay.
+							bool canAffordFloor =
+								tierParams.subsidyCheat_ or
+								bmusAvailable >= _STATIC_CAST( MachPhys::BuildingMaterialUnits, costOfLevel1Mine * 0.5 );
+
+							if( canAffordFloor or difficulty_ == MachLog::AI_DIFFICULTY_HARD )
+							{
+								MineCandidate candidate;
+								candidate.pSite_ = pSite;
+								candidate.sqrDistance_ = havePod ? p.sqrEuclidianDistance( podPos ) : 0;
+								candidate.hwLevel_ = highestHWLevel;
+								candidates.push_back( candidate );
+							}
+						}
+					}
+				}
+			}
+
+			// Queue the nearest candidate that can be placed right now and is not already queued.
+			// A site can be blocked by a building or a parked machine, so try a few before giving up.
+			const size_t maxPlacementTries = 6;
+			nMineCandidates = candidates.size();
+			for( size_t attempt = 0; attempt < maxPlacementTries and not queuedMine and candidates.size() > 0; ++attempt )
+			{
+				size_t nearest = 0;
+				for( size_t c = 1; c < candidates.size(); ++c )
+					if( candidates[ c ].sqrDistance_ < candidates[ nearest ].sqrDistance_ )
+						nearest = c;
+
+				const bool urgent = races.mines( myRace ).size() + nQueuedMines < _STATIC_CAST( size_t, tierParams.priorityMines_ )
+					or ( pBrain_ != NULL and pBrain_->mineRequestsUrgent() );
+				MachLogProductionUnit* pProd = _NEW( MachLogProductionUnit( MachLog::MINE, 0, candidates[ nearest ].hwLevel_, 0, urgent ? 3 : 0 ) );
+				MexTransform3d trans( candidates[ nearest ].pSite_->position() );
+				pProd->globalTransform( trans );
+
+				const size_t nBefore = constructionProductionList_.size();
+				if( MachLogTaskConstructOperation::couldPlaceConstruction( *pProd ) )
+				{
+					// Deletes pProd itself if this site is already in the queue.
+					addUniqueConstructionProductionUnit( pProd );
+					queuedMine = constructionProductionList_.size() > nBefore;
+					if( queuedMine and pBrain_ != NULL )
+						pBrain_->noteMineQueued( urgent, candidates[ nearest ].pSite_->position() );
+				}
+				else
+					_DELETE( pProd );
+
+				candidates.erase( candidates.begin() + nearest );
+			}
+
+			// Adaptive reviews (budget, scouting), each on its own cadence.
+			reviewEconomy();
+			reviewScouting();
+		}
+
+		// The commander: state, construction priorities, DefCon.
+		if( pBrain_ != NULL )
+			pBrain_->update( &constructionProductionList_ );
+	}
+
+	// An ORIGINAL AI has no brain; in a logged match it is still observed (read-only).
+	if( difficulty_ == MachLog::AI_DIFFICULTY_ORIGINAL and MachLogAITelemetry::enabled() )
+		MachLogAITelemetry::instance().originalTick( *this );
+
+	// MACH_AI_TRACE=1: one line per update with this AI's economy and posture, so an
+	// unattended run can show how the difficulty tiers actually differ.
+	static const bool trace = getenv( "MACH_AI_TRACE" ) != NULL;
+	if( trace )
+	{
+		const MachLogAIDifficultyData::TierParams& tierParams =
+			MachLogAIDifficultyData::instance().params( difficulty_ );
+		size_t nKnown = 0;
+		size_t nSurveyed = 0;
+		for( size_t idx = 0; idx != sites.size(); ++idx )
+		{
+			if( isSiteKnown( idx ) )
+				++nKnown;
+			if( sites[ idx ]->hasBeenDiscoveredBy( myRace ) )
+				++nSurveyed;
+		}
+
+		std::cout << "[AI] t=" << (int)timeNow << " race=" << myRace << " tier=" << difficulty_
+			<< " state=" << ( pBrain_ != NULL ? MachLogAIBrain::stateId( pBrain_->state() ) : "ORIGINAL" )
+			<< " spl=" << MachLogAIDifficultyData::scriptPathOfRules( rules_ ) << " subsidy=" << tierParams.subsidyCheat_
+			<< " bmu=" << races.nBuildingMaterialUnits( myRace )
+			<< " mines=" << races.mines( myRace ).size()
+			<< " machines=" << races.nMachines( myRace )
+			<< " constructions=" << races.nConstructions( myRace )
+			<< " aggressors=" << races.aggressors( myRace ).size()
+			<< " score=" << races.score( myRace ).grossScore()
+			<< " milBuilt=" << races.score( myRace ).militaryMachinesBuilt()
+			<< " kills=" << races.score( myRace ).otherMachinesDestroyed()
+			<< " losses=" << races.score( myRace ).myMachinesDestroyed()
+			<< " carriers=" << races.resourceCarriers( myRace ).size()
+			<< " locators=" << races.geoLocators( myRace ).size()
+			<< " constructors=" << races.constructors( myRace ).size()
+			<< " technicians=" << races.technicians( myRace ).size()
+			<< " knownSites=" << nKnown << "/" << sites.size()
+			<< " surveyed=" << nSurveyed
+			<< " mineQueue=" << nQueuedMines << "+" << nBlockedMines << "blocked"
+			<< " mineSites=" << nMineCandidates << ( queuedMine ? "+queued" : "" )
+			<< " buildQueue=" << constructionProductionList_.size()
+			<< " defcon=" << races.defCon( myRace );
+		if( pBrain_ != NULL )
+		{
+			const MachLogAISensors& s = pBrain_->sensors();
+			std::cout << " armyHome=" << s.armyHome_ << " armyOut=" << s.armyOut_ << " ready=" << s.ready_
+				<< " readySquads=" << s.readySquads_ << " waveTarget=" << s.waveTarget_;
+		}
+		std::cout << std::endl;
+	}
+
 	return interval;
+}
+
+/* //////////////////////////////////////////////////////////////// */
+
+void MachLogAIController::seedKnownSitesIfNeeded()
+{
+	CB_MachLogAIController_DEPIMPL();
+	// No tier: the original game had none of this, and it must not draw on MachPhysRandom.
+	if( difficulty_ == MachLog::AI_DIFFICULTY_ORIGINAL )
+		return;
+	const MachLogPlanet::Sites& sites = MachLogPlanet::instance().sites();
+	if( knownSite_.size() == sites.size() )
+		return;
+
+	knownSite_.erase( knownSite_.begin(), knownSite_.end() );
+
+	const MachLogAIDifficultyData::TierParams& p =
+		MachLogAIDifficultyData::instance().params( difficulty_ );
+
+	MachLogRaces& races = MachLogRaces::instance();
+	MachPhys::Race myRace = race();
+
+	const bool havePod = races.pods( myRace ).size() > 0;
+	MexPoint2d podPos;
+	if( havePod )
+	{
+		const MexPoint3d& pp = races.pods( myRace ).front()->position();
+		podPos = MexPoint2d( pp.x(), pp.y() );
+	}
+
+	const MATHEX_SCALAR sqrClusterRadius = 250.0 * 250.0;
+
+	for( size_t idx = 0; idx != sites.size(); ++idx )
+	{
+		const MachLogMineralSite* pSite = sites[ idx ];
+		bool known = false;
+		switch( p.mineralKnowledge_ )
+		{
+			case MachLogAIDifficultyData::KNOW_ALL:
+				known = true;
+				break;
+			case MachLogAIDifficultyData::KNOW_CLUSTER:
+				if( havePod )
+				{
+					MexPoint2d sp( pSite->position().x(), pSite->position().y() );
+					if( sp.sqrEuclidianDistance( podPos ) <= sqrClusterRadius )
+						known = true;
+				}
+				// Everything outside the home cluster is a deterministic "guess".
+				if( not known and p.mineralPreseedPct_ > 0 )
+					known = ( MachPhysRandom::randomInt( 100 ) < p.mineralPreseedPct_ );
+				break;
+			case MachLogAIDifficultyData::KNOW_SCOUTED:
+			default:
+				known = false;
+				break;
+		}
+		knownSite_.push_back( known );
+	}
+}
+
+bool MachLogAIController::isSiteKnown( size_t siteIndex ) const
+{
+	CB_MachLogAIController_DEPIMPL();
+	const MachLogPlanet::Sites& sites = MachLogPlanet::instance().sites();
+	const MachLogMineralSite* pSite = sites[ siteIndex ];
+	const bool believed = ( siteIndex < knownSite_.size() ) and knownSite_[ siteIndex ];
+	return pSite->hasBeenDiscoveredBy( race() ) or believed;
+}
+
+bool MachLogAIController::knowsMineralSiteAt( const MexPoint3d& position ) const
+{
+	CB_MachLogAIController_DEPIMPL();
+	// No tier: the original locate squads only ever chose sites within their own range.
+	if( difficulty_ == MachLog::AI_DIFFICULTY_ORIGINAL )
+		return false;
+
+	const MachLogPlanet::Sites& sites = MachLogPlanet::instance().sites();
+	for( size_t siteIndex = 0; siteIndex != sites.size(); ++siteIndex )
+		if( isSiteKnown( siteIndex )
+			and sites[ siteIndex ]->amountOfOre() > 0
+			and position.sqrEuclidianDistance( sites[ siteIndex ]->position() ) < 1.0 )
+			return true;
+
+	return false;
+}
+
+void MachLogAIController::reviewEconomy()
+{
+	CB_MachLogAIController_DEPIMPL();
+	// No tier: the original game had none of this, and it must not draw on MachPhysRandom.
+	if( difficulty_ == MachLog::AI_DIFFICULTY_ORIGINAL )
+		return;
+	const PhysAbsoluteTime timeNow = SimManager::instance().currentTime();
+	if( timeNow < nextEconomyReviewTime_ )
+		return;
+	nextEconomyReviewTime_ = timeNow + 15.0;
+
+	// Refresh budget bookkeeping. Spending discipline itself is enforced by the
+	// difficulty-gated factory subsidy and the mine affordability floor; here we keep
+	// the running income snapshot current for future affordability-aware decisions.
+	prevBMUs_ = MachLogRaces::instance().nBuildingMaterialUnits( race() );
+	reservedBMUs_ = 0;
+}
+
+void MachLogAIController::reviewScouting()
+{
+	CB_MachLogAIController_DEPIMPL();
+	// No tier: the original game had none of this, and it must not draw on MachPhysRandom.
+	if( difficulty_ == MachLog::AI_DIFFICULTY_ORIGINAL )
+		return;
+	const PhysAbsoluteTime timeNow = SimManager::instance().currentTime();
+	if( timeNow < nextScoutReviewTime_ )
+		return;
+	const MachLogAIDifficultyData::TierParams& p =
+		MachLogAIDifficultyData::instance().params( difficulty_ );
+	nextScoutReviewTime_ = timeNow + p.scoutInterval_;
+
+	// Fold sites our scouts have found (via the .spl LOCATE squads) into the believed-known
+	// set, so a lower tier's mineral knowledge grows only as it actually explores.
+	const MachLogPlanet::Sites& sites = MachLogPlanet::instance().sites();
+	if( knownSite_.size() == sites.size() )
+		for( size_t idx = 0; idx != sites.size(); ++idx )
+			if( not knownSite_[ idx ] and sites[ idx ]->hasBeenDiscoveredBy( race() ) )
+				knownSite_[ idx ] = true;
 }
 
 /* //////////////////////////////////////////////////////////////// */
 
 void MachLogAIController::handleEnemyContact( const MachLogMessage& msg )
 {
+	// INTEL_MODE CONTACT: the brain re-reads the enemy's strength after contact.
+	if( pImpl_->pBrain_ != NULL )
+		pImpl_->pBrain_->noteEnemyContact();
+
     //Get the actor that sent the message, and see if it is a machine.
     //Only respond to machines that are not inside buildings.
     MachActor& senderActor = *msg.sender();
@@ -608,9 +1059,25 @@ void MachLogAIController::handleIdleAdministrator( MachLogCommsId pObj )
 }
 
 
+// A squad NUMBER count scaled by a tier's ARMY_SCALE / CARRIER_SCALE: rounded, at least 1.
+static int scaledCount( int number, double scale )
+{
+	if( number <= 0 )
+		return number;
+	const int scaled = _STATIC_CAST( int, floor( number * scale + 0.5 ) );
+	return scaled < 1 ? 1 : scaled;
+}
+
 void MachLogAIController::readRules( const SysPathName& pathName )
 {
+	CB_MachLogAIController_DEPIMPL();
 	HAL_STREAM("MLAIController::readRules " << pathName.pathname().c_str() << std::endl );
+
+	// A tiered AI adapts the map's script as it reads it (chart: ARMY_SCALE and friends).
+	// ORIGINAL reads it exactly as the original game did.
+	const bool tiered = difficulty_ != MachLog::AI_DIFFICULTY_ORIGINAL;
+	const MachLogAIDifficultyData::TierParams& tierParams =
+		MachLogAIDifficultyData::instance().params( difficulty_ );
 
 	MachLogRaces& races = MachLogRaces::instance();
 	MachPhys::Race myRace = race();
@@ -700,6 +1167,8 @@ void MachLogAIController::readRules( const SysPathName& pathName )
 				pSquad = races.squadrons( myRace )[ currentSquad ];
 				bool finishedSquad = false;
 				string taskType;
+				int squadTotal = 0;
+				MachLogTaskAttackOperation* pSquadAttackOp = NULL;
 				HAL_STREAM(" found a free squadron " << currentSquad << std::endl );
 				while( not finishedSquad )
 				{
@@ -710,7 +1179,9 @@ void MachLogAIController::readRules( const SysPathName& pathName )
 						{
 							taskType = parser.tokens()[1];
 							HAL_STREAM(" detected AI line: taskType " << taskType << std::endl );
-							createCorrectSquadronOperation( pSquad, parser );
+							MachLogTaskAttackOperation* pAttackOp = createCorrectSquadronOperation( pSquad, parser );
+							if( pAttackOp != NULL )
+								pSquadAttackOp = pAttackOp;
 						}
 						else if( parser.tokens()[0] == "NUMBER" )
 						{
@@ -732,6 +1203,35 @@ void MachLogAIController::readRules( const SysPathName& pathName )
 							MachPhys::WeaponCombo wc = MachPhys::N_WEAPON_COMBOS;
 							if( parser.tokens().size() >= 7 )
 								wc = MachLogScenario::weaponCombo( parser.tokens()[6] );
+							if( tiered )
+							{
+								if( ot == MachLog::AGGRESSOR or ot == MachLog::ADMINISTRATOR )
+									number = scaledCount( number, tierParams.armyScale_ );
+								else if( ot == MachLog::RESOURCE_CARRIER )
+									number = scaledCount( number, tierParams.carrierScale_ );
+								else if( ot == MachLog::CONSTRUCTOR and hwLevel == 1 )
+								{
+									// The other constructors in the scripts need tech: more dozers early.
+									const int scaled = scaledCount( number, tierParams.constructorScale_ );
+									if( scaled > number )
+										number = scaled;
+								}
+
+								// Economy machines go to the front of the factory queue.
+								if( tierParams.economyFirst_ )
+								{
+									int floorPriority = 0;
+									if( ot == MachLog::GEO_LOCATOR )
+										floorPriority = 3;
+									else if( ot == MachLog::RESOURCE_CARRIER )
+										floorPriority = 2;
+									else if( ot == MachLog::CONSTRUCTOR )
+										floorPriority = 1;
+									if( priority < floorPriority )
+										priority = floorPriority;
+								}
+							}
+							squadTotal += number;
 							MachLogResearchItem& ri = races.researchTree().researchItem( ot, subType, hwLevel, wc );
 							int swLevel = ri.swLevel( myRace );
 							MachLogProductionUnit* pProd = _NEW( MachLogProductionUnit( ot, subType, hwLevel, swLevel, priority ) );
@@ -751,7 +1251,13 @@ void MachLogAIController::readRules( const SysPathName& pathName )
 								pSquad->autoSetDefCon( MachLog::DEFCON_HIGH );
 						}
 						else if( parser.tokens()[0] == "END" )
+						{
 							finishedSquad = true;
+							// A squad that waits for more machines than it will ever ask for never
+							// sets off.
+							if( tiered and pSquadAttackOp != NULL and pSquadAttackOp->nMinimumMachines() > squadTotal )
+								pSquadAttackOp->nMinimumMachines( squadTotal );
+						}
 					}
 					parser.parseNextLine();
 				} //while not finished this squad
@@ -884,6 +1390,11 @@ bool MachLogAIController::getHighestPriorityConstruction( MachLogProductionUnit*
 	CB_MachLogAIController_DEPIMPL();
 	bool constructionFound = false;
 
+	// A tiered AI's construction order (military factory first and so on) is in force from
+	// the first pick, not only from the brain's first tick.
+	if( pBrain_ != NULL )
+		pBrain_->applyConstructionPriorities( &constructionProductionList_ );
+
 	HAL_STREAM(" constructionProductionList_.size() " << constructionProductionList_.size() << std::endl );
 	if( constructionProductionList_.size() > 0 )
 	{
@@ -930,7 +1441,10 @@ bool MachLogAIController::getHighestPriorityConstruction( MachLogProductionUnit*
 						bool thisIsNotDuplicate = MachLogRaces::instance().noAlternativeAlreadyBuilt( race(), candidateProdUnit );
 						HAL_STREAM( "Have we confirmed no alternative has already been built?" << thisIsNotDuplicate << std::endl );
 
-						if( thisIsNotDuplicate )
+						// A tiered AI keeps money for its economy until ore flows: a non-economy
+						// construction it cannot afford is passed over for the next best. ORIGINAL
+						// has no brain and takes every candidate, as in the original game.
+						if( thisIsNotDuplicate and ( pBrain_ == NULL or pBrain_->constructionAffordable( candidateProdUnit ) ) )
 						{
 							iCurrentBest = i;
 							highestPriorityEncountered = candidateProdUnit.priority();
@@ -966,9 +1480,13 @@ bool MachLogAIController::getHighestPriorityConstruction( MachLogProductionUnit*
 }
 
 
-void MachLogAIController::createCorrectSquadronOperation( MachLogSquadron* pSquad, const UtlLineTokeniser& parser )
+MachLogTaskAttackOperation* MachLogAIController::createCorrectSquadronOperation( MachLogSquadron* pSquad, const UtlLineTokeniser& parser )
 {
 	CB_MachLogAIController_DEPIMPL();
+	MachLogTaskAttackOperation* pCreatedAttackOp = NULL;
+	const bool tiered = difficulty_ != MachLog::AI_DIFFICULTY_ORIGINAL;
+	const MachLogAIDifficultyData::TierParams& tierParams =
+		MachLogAIDifficultyData::instance().params( difficulty_ );
 	ASSERT( parser.tokens()[0] == "AI","Wrong token type detected in createCorrectSquadronOperation\n" );
 	HAL_STREAM("(" << pSquad->id() << ") MLAIController::createCorrectSquadronOp\n" );
 	if( parser.tokens()[1] == "LOCATE" )
@@ -1000,6 +1518,8 @@ void MachLogAIController::createCorrectSquadronOperation( MachLogSquadron* pSqua
 		//AttackIn parameter is expressed in minutes so convert to seconds
 		PhysRelativeTime attackIn = atof( parser.tokens()[3].c_str() );
 		attackIn *= 60.0;
+		if( tiered )
+			attackIn *= tierParams.attackDelayScale_;
 		MachLogTaskAttackOperation* pAttackOp = _NEW( MachLogTaskAttackOperation( pSquad, attackIn ) );
 		for( int i = 3; i < parser.tokens().size(); ++i )
 		{
@@ -1054,7 +1574,9 @@ void MachLogAIController::createCorrectSquadronOperation( MachLogSquadron* pSqua
 			else if( parser.tokens()[i] == "DO" )
 			{
 				ASSERT( parser.tokens().size() > (i + 1),"Out of tokens on ATTACK DO line\n" );
-				pAttackOp->doCount( atol( parser.tokens()[i+1].c_str() ) );
+				// IGNORE_DO: the squad keeps reinforcing instead of disbanding after n updates.
+				if( not ( tiered and tierParams.ignoreDo_ ) )
+					pAttackOp->doCount( atol( parser.tokens()[i+1].c_str() ) );
 			}
 			else if( parser.tokens()[i] == "NO_CLUSTER_CHECK" )
 			{
@@ -1062,7 +1584,12 @@ void MachLogAIController::createCorrectSquadronOperation( MachLogSquadron* pSqua
 			}
 
 		}
+		// ATTACK_TIMING BRAIN: the commander's gate decides when the squad goes, not its DELAY.
+		// Ion cannon and nuke squads are not gated, so they keep their delay.
+		if( tiered and tierParams.brainAttackTiming_ and not pAttackOp->usesSpecialWeapon() )
+			pAttackOp->initialDelay( 0.0 );
 		pSquad->newOperation( pAttackOp );
+		pCreatedAttackOp = pAttackOp;
 	}
 	else if( parser.tokens()[1] == "DROP_MINES" )
 	{
@@ -1110,6 +1637,7 @@ void MachLogAIController::createCorrectSquadronOperation( MachLogSquadron* pSqua
 		}
 		pSquad->newOperation( _NEW( MachLogTaskPatrolOperation( pSquad, path, attackIn ) ) );
 	}
+	return pCreatedAttackOp;
 }
 
 void perWrite( PerOstream& ostr, const MachLogAIController& actor )
@@ -1131,6 +1659,9 @@ void perRead( PerIstream& istr, MachLogAIController& actor )
 	istr >> base1;
 
 	istr >> actor.pImpl_;
+
+	// The brain is never saved: a tiered AI starts its state machine again from BOOTSTRAP.
+	actor.createBrainIfTiered();
 
 	PER_READ_INDENT_STREAM("Writing a MachLogAIController DONE\n" );
 }

@@ -18,6 +18,7 @@
 #include "machlog/produnit.hpp"
 #include "machlog/strategy.hpp"
 #include "machlog/cntrl_ai.hpp"
+#include "machlog/aibrain.hpp"
 #include "machlog/planet.hpp"
 
 #include "profiler/stktrace.hpp"
@@ -265,13 +266,78 @@ PhysRelativeTime MachLogSquadron::update( const PhysRelativeTime& maxCPUTime, MA
 		if( not MachLogRaces::instance().addMatchingMachineToSquadron( race(), prod, this ) )
 		{
 			MachLogFactory* mlf;
-			if( MachLogRaces::instance().getSuitableFactory( race(), prod, &mlf ) )
+			// A tiered AI may lean the request toward a better counter to its wave's target
+			// (MachLogAIBrain::leanMachineRequest). ORIGINAL AIs and other races never do.
+			if( mayRequestMachine() )
+				leanMachineRequest( &prod );
+			if( mayRequestMachine() and MachLogRaces::instance().getSuitableFactory( race(), prod, &mlf ) )
 				mlf->buildMachineUniqueWithSquadIndex( prod.type(), prod.subType(), prod.hwLevel(), prod.swLevel(), prod.priority(), squadronId() - 1,prod.weaponCombo() );
 		}
 	}
 
 	PhysRelativeTime interval = MachActor::update( maxCPUTime, junk );
 	return interval;
+}
+
+bool MachLogSquadron::mayRequestMachine() const
+{
+	// A tiered AI fills its attack squads a few at a time, in script order (its commander
+	// brain's production focus). Every other race and an ORIGINAL AI always may.
+	MachLogRaces& races = MachLogRaces::instance();
+	if( races.controller( race() ).type() != MachLogController::AI_CONTROLLER )
+		return true;
+	return races.AIController( race() ).squadMayRequestMachine( squadronId() - 1 );
+}
+
+void MachLogSquadron::leanMachineRequest( MachLogProductionUnit* pProd ) const
+{
+	CB_MachLogSquadron_DEPIMPL();
+	MachLogRaces& races = MachLogRaces::instance();
+	if( races.controller( race() ).type() != MachLogController::AI_CONTROLLER )
+		return;
+	MachLogAIBrain* pBrain = races.AIController( race() ).brain();
+	if( pBrain != NULL )
+		pBrain->leanMachineRequest( squadronId() - 1, machines_.size(), pProd );
+}
+
+void MachLogSquadron::missingMachines( ctl_vector< MachLogProductionUnit >* pMissing ) const
+{
+	CB_MachLogSquadron_DEPIMPL();
+	for( DesiredMachineList::iterator i = desiredMachineList_.begin(); i != desiredMachineList_.end(); ++i )
+	{
+		const DesiredMachineData& dmd = **i;
+		if( dmd.desiredNumber_ > dmd.actualNumber_ )
+			pMissing->push_back( *dmd.pProdUnit_ );
+	}
+}
+
+int MachLogSquadron::totalDesiredMachines() const
+{
+	CB_MachLogSquadron_DEPIMPL();
+	return totalDesiredMachines_;
+}
+
+bool MachLogSquadron::firstMissingMachine( MachLogProductionUnit* pProd ) const
+{
+	CB_MachLogSquadron_DEPIMPL();
+	if( totalDesiredMachines_ == 0 or machines_.size() >= totalDesiredMachines_ )
+		return false;
+	for( DesiredMachineList::iterator i = desiredMachineList_.begin(); i != desiredMachineList_.end(); ++i )
+	{
+		const DesiredMachineData& dmd = **i;
+		if( dmd.desiredNumber_ > dmd.actualNumber_ )
+		{
+			pProd->type( dmd.pProdUnit_->type() );
+			pProd->subType( dmd.pProdUnit_->subType() );
+			pProd->hwLevel( dmd.pProdUnit_->hwLevel() );
+			pProd->swLevel( dmd.pProdUnit_->swLevel() );
+			pProd->priority( dmd.pProdUnit_->priority() );
+			pProd->weaponCombo( dmd.pProdUnit_->weaponCombo() );
+			pProd->constructionId( dmd.pProdUnit_->constructionId() );
+			return true;
+		}
+	}
+	return false;
 }
 
 void MachLogSquadron::addDesiredMachine( MachLogProductionUnit* pProd, int desiredNumber )

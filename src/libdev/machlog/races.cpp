@@ -4,6 +4,7 @@
  */
 #include "stdlib/string.hpp"
 #include "machlog/races.hpp"
+#include "machlog/spawntest.hpp"
 #include "mathex/point2d.hpp"
 #include "mathex/eulerang.hpp"
 #include "ctl/algorith.hpp"
@@ -59,6 +60,7 @@
 #include "machlog/creatdat.hpp"
 #include "machlog/p1remman.hpp"
 #include "machlog/network.hpp"
+#include <cstdlib>
 #include "machlog/messbrok.hpp"
 #include "machlog/internal/racesimp.hpp"
 #include "machlog/vmdata.hpp"
@@ -67,6 +69,7 @@
 #include "machlog/dispnoti.hpp"
 #include "machlog/artefact.hpp"
 #include "machlog/cntrl_ai.hpp"
+#include "machlog/aitelem.hpp"
 
 #include "system/metafile.hpp"
 #include "system/metaistr.hpp"
@@ -2304,6 +2307,31 @@ bool MachLogRaces::loadGame(
     if( scenarioName.length() != 0 )
     	MachLogScenario::load( scenarioName, gameData );
 
+	// Dev-mode AI log (MACH_AI_LOG / MACH_DEV): nothing happens unless it is on.
+	if( MachLogAITelemetry::enabled() )
+		MachLogAITelemetry::instance().beginMatch( scenarioName, planetName );
+
+	// Head-to-head test hook (MACH_NEUTRAL_HUMAN=1 only, never in a network game): the local
+	// human player is allied both ways with every other race, so the AIs fight only each other.
+	{
+		const char* pNeutral = getenv( "MACH_NEUTRAL_HUMAN" );
+		if( pNeutral != NULL and atoi( pNeutral ) != 0 and not MachLogNetwork::instance().isNetworkGame() )
+		{
+			const MachPhys::Race human = pcController().race();
+			for( MachPhys::Race r = MachPhys::RED; r < MachPhys::N_RACES; r = static_cast< MachPhys::Race >( r + 1 ) )
+				if( r != human and raceInGame( r ) )
+				{
+					dispositionToRaceWithoutEcho( human, r, ALLY );
+					dispositionToRaceWithoutEcho( r, human, ALLY );
+				}
+			std::cerr << "[H2H] " << human << " allied with every other race (MACH_NEUTRAL_HUMAN)" << std::endl;
+		}
+	}
+
+	// Stability-test hook (MACH_SPAWN_TEST=1 only).
+	if( MachLogSpawnTest::enabled() )
+		MachLogSpawnTest::matchLoaded();
+
 	pReporter->report( 80, 100 );
 
 	MachLogFactory::loadGame();
@@ -2352,6 +2380,9 @@ bool MachLogRaces::loadPlanet( W4dSceneManager* pSceneManager, const string& pla
 
 void MachLogRaces::unloadGame()
 {
+	if( MachLogAITelemetry::enabled() )
+		MachLogAITelemetry::instance().endMatch( "unloaded" );
+
     //Set flag so clients can guard against erroneous work
     pDataImpl_->isUnloadingGame_ = true;
 
@@ -2472,6 +2503,9 @@ bool MachLogRaces::loadSavedGame
 
 	//the load game will force the numbers to be put back into the factories.
 	MachLogFactory::loadGame();
+
+	if( MachLogAITelemetry::enabled() )
+		MachLogAITelemetry::instance().beginMatch( scenarioFileName, planetName );
 
 	pReporter->report( 100, 100 );
 
@@ -2770,6 +2804,11 @@ void MachLogRaces::actorDestroyedScoreAdjust( MachPhys::Race losingRace, int val
 
 		losingRaceScore.actorDestroyedByRace( value, actor, gainingRace );
 		gainingRaceScore.destroyedAnotherRacesActor( value, actor, losingRace );
+
+		// Dev-mode AI log only (MACH_AI_LOG / MACH_DEV): who destroyed what, for head-to-head
+		// results. Nothing happens unless it is on.
+		if( MachLogAITelemetry::enabled() )
+			MachLogAITelemetry::instance().noteDestroyed( gainingRace, losingRace, actor );
 	}
 }
 

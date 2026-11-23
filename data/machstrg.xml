@@ -1489,4 +1489,12 @@ BELONGING TO</string>
 	>Sky without satellites</string>
 <string id="10023"
 	>Sky with satellites</string>
+<string id="7143"
+	>AI Difficulty</string>
+<string id="7144"
+	>Easy</string>
+<string id="7145"
+	>Medium</string>
+<string id="7146"
+	>Hard</string>
 </resources>

@@ -111,6 +111,8 @@ struct MachLog
                                                 STARTING_RESOURCES_VERY_HIGH, STARTING_RESOURCES_SUPER_HIGH };
 	enum VictoryCondition :     unsigned char { VICTORY_DEFAULT, VICTORY_ANNIHILATION, VICTORY_POD, VICTORY_TIMER };
 	enum TechnologyLevel :      unsigned char { TECH_LEVEL_DEFAULT, TECH_LEVEL_LOW, TECH_LEVEL_MEDIUM, TECH_LEVEL_HIGH };
+	// AI_DIFFICULTY_ORIGINAL: no tier, the original game's AI rules (campaign AIs). Never offered in the GUI.
+	enum AIDifficulty :         unsigned char { AI_DIFFICULTY_EASY, AI_DIFFICULTY_MEDIUM, AI_DIFFICULTY_HARD, AI_DIFFICULTY_ORIGINAL };
 	enum ForceRemove :          unsigned char { FORCE_REMOVE, DO_NOT_FORCE_REMOVE };
 	enum GameType :             unsigned char { CAMPAIGN_SINGLE_PLAYER, SKIRMISH_SINGLE_PLAYER, MULTIPLAYER };
 };
@@ -125,6 +127,7 @@ ostream& operator<<( ostream&, const MachLog::PlayerType& );
 ostream& operator<<( ostream&, const MachLog::ResourcesAvailable& );
 ostream& operator<<( ostream&, const MachLog::StartingResources& );
 ostream& operator<<( ostream&, const MachLog::TechnologyLevel& );
+ostream& operator<<( ostream&, const MachLog::AIDifficulty& );
 ostream& operator<<( ostream&, const MachLog::VictoryCondition& );
 ostream& operator<<( ostream&, const MachLog::ForceRemove& );
 ostream& operator<<( ostream&, const MachLog::GameType& );

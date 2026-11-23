@@ -183,7 +183,7 @@ void MachLogGameCreationData::timerTickAt( const PhysAbsoluteTime& timer )
 ostream& operator<<( ostream& o, const MachLogGameCreationData::PlayerCreationData& data )
 {
 	o << "MachLogGameCreationData::PlayerCreationData " << (void*)&data << std::endl;
-	o << " type_ " << data.type_ << " colour " << data.colour_ << std::endl;
+	o << " type_ " << data.type_ << " colour " << data.colour_ << " difficulty " << data.difficulty_ << std::endl;
 	return o;
 }
 

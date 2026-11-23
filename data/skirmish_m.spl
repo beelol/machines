@@ -1,0 +1,66 @@
+// MEDIUM skirmish AI baseline. Economy-first, moderate scouting, a couple of
+// mid-tech attack waves, light research. Counter overlay adapts these on top.
+//
+// A squad only ever asks for its FIRST missing machine, so each squad lists what it
+// can build from the starting base first and escalates from there. A squad that leads
+// with a machine nothing can build yet stalls, along with everything listed after it.
+//
+// Attack squads carry no "DO <n>": that counts update ticks once the squad is ready, not
+// attacks, and when it runs out the squad stops asking for machines for good. Without it
+// a squad keeps replacing its losses and attacking, as the original skirmish script does.
+//
+// NUMBER <count> <priority> ...: a higher priority goes to the front of the factory queue.
+// The economy comes first: locator, then carriers, then everything else. Each AI starts
+// with two constructors and one mine site is useless without a carrier to work it.
+PRODUCTION LIST
+N_RESOURCE_CARRIERS 2 1
+N_MINES         2 2
+N_CONSTRUCTORS  1 3
+N_GEO_LOCATORS  1 4
+END PRODUCTION LIST
+
+SQUADRONS
+SQUAD
+AI CONSTRUCT
+NUMBER 2 0 CONSTRUCTOR 1 DOZER
+NUMBER 1 0 CONSTRUCTOR 3 BUILDER
+END SQUAD
+
+// The locator travels alone. A locate squad without a commander only gives the locator
+// its next site while every machine in the squad is idle, so an escort that is busy
+// (and it never follows the locator anyway) stops the surveying.
+SQUAD
+AI LOCATE SITES 8 RANGE_POD 600
+NUMBER 1 2 GEO_LOCATOR 1
+END SQUAD
+
+// Opening wave: starts with low-tech grunts, then grows into the mid-tech units.
+SQUAD
+AI ATTACK DELAY 4 NONE MINIMUM 3 ASSEMBLY 1
+NUMBER 2 0 AGGRESSOR 1 GRUNT R_BOLTER
+NUMBER 2 0 AGGRESSOR 2 GRUNT L_BOLTER
+NUMBER 2 0 AGGRESSOR 3 GRUNT LR_HEAVY_BOLTER1_X2
+NUMBER 1 0 AGGRESSOR 3 ASSASSIN LR_AUTO_CANNON_X2
+END SQUAD
+
+// Later wave: waits for level-3 production.
+SQUAD
+AI ATTACK DELAY 6 NONE MINIMUM 3 ASSEMBLY 1
+NUMBER 3 0 AGGRESSOR 3 KNIGHT LR_PLASMA_CANNON1_X2
+END SQUAD
+
+SQUAD
+NUMBER 2 0 TECHNICIAN 2 LAB_TECH
+END SQUAD
+
+// Guard squadron - sits outside the factory.
+SQUAD
+AI ATTACK DELAY 200 NONE MINIMUM 3 ASSEMBLY 0
+NUMBER 3 0 AGGRESSOR 2 GRUNT L_BOLTER
+END SQUAD
+
+// Carriers in their own squad so they never queue behind a constructor.
+SQUAD
+NUMBER 2 1 RESOURCE_CARRIER 1
+NUMBER 1 0 RESOURCE_CARRIER 2
+END SQUAD

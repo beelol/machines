@@ -19,6 +19,7 @@
 //#include "utility/linetok.hpp"
 #include "machphys/machphys.hpp"
 
+#include "machlog/machlog.hpp"
 #include "machlog/message.hpp"
 //#include "machlog/pod.hpp"
 
@@ -38,6 +39,8 @@ struct DesiredMachineData;
 class MachLogAIStrategicProductionUnit;
 class UtlLineTokeniser;
 class MachLogAIControllerImpl;
+class MachLogAIBrain;
+class MachLogTaskAttackOperation;
 class SysPathName;
 template < class X > class ctl_pvector;
 template < class X > class ctl_list;
@@ -48,9 +51,38 @@ class MachLogAIController
 public:
 	typedef ctl_list< MachLogProductionUnit* >	ProductionList;
 
-	MachLogAIController( MachLogRace* logRace, W4dEntity* pPhysObject, const string& AIStrategicRules );
+	MachLogAIController( MachLogRace* logRace, W4dEntity* pPhysObject, const string& AIStrategicRules,
+						 MachLog::AIDifficulty difficulty = MachLog::AI_DIFFICULTY_ORIGINAL );
 
 	virtual ~MachLogAIController();
+
+	MachLog::AIDifficulty difficulty() const;
+
+	// True if this AI knows there is a mineral site at this position, from its difficulty
+	// tier's map knowledge or its own surveying. Knowing a site does not allow mining it:
+	// a locator must survey it first. It only tells the locate squads where to go.
+	bool knowsMineralSiteAt( const MexPoint3d& position ) const;
+
+	// Mineral sites this AI knows of (map knowledge plus its own surveys). Read-only.
+	size_t nKnownMineralSites() const;
+
+	// The strategy script this AI was built from (its rules without the tier suffix).
+	string scriptPath() const;
+
+	// The commander brain's levers (see MachLogAIBrain). An ORIGINAL AI has no brain:
+	// it never holds production or research, gets no stipend, and its attack gate is always open.
+	bool holdsProduction( MachLog::ObjectType ) const;
+	bool holdsResearch() const;
+	bool grantsEconomyStipend( MachLog::ObjectType ) const;
+	bool attackGateOpen() const;
+
+	// Production focus: may this squad (index in the race's squadrons) ask a factory for its
+	// missing machine now? Always true for an ORIGINAL AI.
+	bool squadMayRequestMachine( int squadIndex ) const;
+
+	// NULL for an ORIGINAL AI.
+	const MachLogAIBrain* brain() const;
+	MachLogAIBrain* brain();
 
 	// inherited from MachLogCanCommunicate...
 	virtual void sendMessage( MachLogCommsId to, const MachLogMessage& ) const;
@@ -96,13 +128,24 @@ public:
 
 private:
 	friend class MachLogAIControllerImpl;
-	void createCorrectSquadronOperation( MachLogSquadron*, const UtlLineTokeniser& );
+	// Returns the attack operation it created, if any, so readRules can clamp its MINIMUM.
+	MachLogTaskAttackOperation* createCorrectSquadronOperation( MachLogSquadron*, const UtlLineTokeniser& );
 
 	typedef ctl_pvector< DesiredMachineData >	DesiredMachineList;
 	typedef ctl_pvector< MachLogAIStrategicProductionUnit > StrategicProductionList	;
 
 	bool hasMineOnSite( const MexPoint2d& pos ) const;
+	// Tiered AIs only: a fresh commander brain (construction and after a load).
+	void createBrainIfTiered();
 	void handleEnemyContact( const MachLogMessage& );
+
+	// Tier rules, all deterministic and driven by the difficulty chart
+	// (MachLogAIDifficultyData). Called on a cadence from update(); the commander's
+	// decisions (including DefCon) are MachLogAIBrain's.
+	void seedKnownSitesIfNeeded();
+	bool isSiteKnown( size_t siteIndex ) const;
+	void reviewEconomy();
+	void reviewScouting();
 	
 	///////////////////////////////
 

@@ -42,12 +42,21 @@ public:
 	void useNuke();
 	void useIonCannon();
 	void nMinimumMachines( int );
+	int nMinimumMachines() const;
 	void assemblyPoint( int );
 	void doCount( int );
 	//the intial delay may be overridden by MLActiveSquadronsAction
 	void initialDelay( const PhysRelativeTime& );
 	//If this is true then the check for a group near the assmebly point will be supressed.
 	void supressProximityCheck();
+
+	// Read-only views for a tiered AI's commander brain.
+	bool isRampaging() const;
+	bool usesSpecialWeapon() const;		// USE NUKE / USE ION_ORBITAL_CANNON
+	// Tiered AIs only: machines on the rampage go back to the assembly point; the squad
+	// assembles and waits for the brain's gate again (a losing wave's retreat).
+	void recallToAssemblyPoint();
+	bool initialDelayPending() const;
 	
 	PER_MEMBER_PERSISTENT_VIRTUAL( MachLogTaskAttackOperation );
 	PER_FRIEND_READ_WRITE( MachLogTaskAttackOperation );
@@ -100,6 +109,8 @@ private:
 	bool noRampagingMachines() const;
 
 	bool setCompleteState();
+	// The squad belongs to an AI controller with a difficulty tier (not ORIGINAL).
+	bool tieredAI() const;
 
 	MachLogSquadron *	pActor_;
     bool 				complete_;

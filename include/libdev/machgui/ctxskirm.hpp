@@ -75,6 +75,7 @@ private:
 	MachGuiDropDownListBoxCreator* pVictorySelector_;
 	MachGuiDropDownListBoxCreator* pNumPlayersSelector_;
 	MachGuiDropDownListBoxCreator* pTechLevelSelector_;
+	MachGuiDropDownListBoxCreator* pAIDifficultySelector_;
 	MachGuiDropDownListBoxCreator* pColourSelector_;
 	MachGuiText* pNumPlayersText_;
 	bool autoLoadGame_;

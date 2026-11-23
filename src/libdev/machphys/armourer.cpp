@@ -134,12 +134,12 @@ MachPhysWeapon* MachPhysArmourer::newWeapon
 }
 
 //static
-void MachPhysArmourer::fitWeapons( MachPhysCanAttack* pAttacker, MachPhys::WeaponCombo combo )
+int MachPhysArmourer::comboWeapons
+(
+    MachPhys::WeaponCombo combo, MachPhys::WeaponType aTypes[MachPhys::N_MOUNTINGS],
+    MachPhys::Mounting aMountings[MachPhys::N_MOUNTINGS]
+)
 {
-    MexTransform3d identityTransform;
-    W4dEntity* pEntityAttacker = &pAttacker->asComposite();
-    MachPhys::WeaponType aTypes[MachPhys::N_MOUNTINGS];
-    MachPhys::Mounting aMountings[MachPhys::N_MOUNTINGS];
     int nWeapons = 0;
 
     switch( combo )
@@ -477,6 +477,18 @@ void MachPhysArmourer::fitWeapons( MachPhysCanAttack* pAttacker, MachPhys::Weapo
 
         DEFAULT_ASSERT_BAD_CASE( combo );
     }
+
+    return nWeapons;
+}
+
+//static
+void MachPhysArmourer::fitWeapons( MachPhysCanAttack* pAttacker, MachPhys::WeaponCombo combo )
+{
+    MexTransform3d identityTransform;
+    W4dEntity* pEntityAttacker = &pAttacker->asComposite();
+    MachPhys::WeaponType aTypes[MachPhys::N_MOUNTINGS];
+    MachPhys::Mounting aMountings[MachPhys::N_MOUNTINGS];
+    const int nWeapons = comboWeapons( combo, aTypes, aMountings );
 
     for( int i = 0; i != nWeapons; ++i )
     {

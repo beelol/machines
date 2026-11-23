@@ -32,6 +32,7 @@
 #include "machlog/squad.hpp"
 #include "machlog/strategy.hpp"
 #include "machlog/grpmove.hpp"
+#include "machlog/aibrain.hpp"
 
 /* //////////////////////////////////////////////////////////////// */
 PER_DEFINE_PERSISTENT( MachLogTaskAttackOperation );
@@ -112,6 +113,11 @@ void MachLogTaskAttackOperation::nMinimumMachines( int newNMinimumMachines )
 	{
 		doProximityCheck_ = true;	
 	}
+}
+
+int MachLogTaskAttackOperation::nMinimumMachines() const
+{
+	return nMinimumMachines_;
 }
 
 void MachLogTaskAttackOperation::assemblyPoint( int newAssemblyPoint )
@@ -196,12 +202,24 @@ PhysRelativeTime MachLogTaskAttackOperation::doUpdate( )
 		}
 	}
 
-	if( not done and pActor_->machines().size() < nMinimumMachines_ )
+	// A tiered AI's forced wave (ATTACK_TIMEOUT) takes a squad below its minimum too, unless
+	// the brain keeps it home as the defence (MachLogAIBrain::squadJoinsForcedWave).
+	bool joinsForcedWave = false;
+	if( not done and pActor_->machines().size() < nMinimumMachines_ and tieredAI() )
 	{
+		const MachLogAIBrain* pBrain = races.AIController( pActor_->race() ).brain();
+		joinsForcedWave = pBrain != NULL and pBrain->squadJoinsForcedWave( *pActor_ );
+	}
+
+	if( not done and pActor_->machines().size() < nMinimumMachines_ and not joinsForcedWave )
+	{
+		// A tiered AI's machine already on the rampage is not sent back to the assembly point
+		// (a forced wave's squads are often below their minimum); ORIGINAL as before.
+		const bool keepRampagers = state_ == RAMPAGING and tieredAI();
 		for( MachLogSquadron::Machines::iterator i = pActor_->machines().begin();
 			i != pActor_->machines().end(); ++i )
 		{
-			if( (*i)->isIdle() )
+			if( (*i)->isIdle() and not ( keepRampagers and (*i)->rampaging() ) )
 			{
 				races.controller( pActor_->race() ).moveOutOfTheWay( *i, assemblyPoint_ );
 			}
@@ -209,11 +227,39 @@ PhysRelativeTime MachLogTaskAttackOperation::doUpdate( )
 
 		if( state_ != RAMPAGING )
 		{
-			interval = 30.0;	
+			// A tiered AI's squad looks again sooner, so it is not asleep when its wave leaves.
+			interval = tieredAI() ? 5.0 : 30.0;
 			done = true;
 		}		
 	}
 	
+
+	// A tiered AI's machines that joined this squad after it set off wait at home (see
+	// attackSpecificTarget) and leave with the next wave, when the gate opens again.
+	if( not done and state_ == RAMPAGING and tieredAI() and races.AIController( pActor_->race() ).attackGateOpen() )
+		switchToRampageMode();
+
+	// A tiered AI's commander brain decides when its army attacks: while its gate is closed a
+	// squad that is ready to go waits at its assembly point, as if it lacked machines, and
+	// keeps its DO count. It looks again every 5s so a wave leaves together. ORIGINAL AIs
+	// (and non-AI races) never get here: the gate is only asked of a tiered AI controller.
+	if( not done and state_ != RAMPAGING and tieredAI() )
+	{
+		MachLogAIController& aiController = races.AIController( pActor_->race() );
+		// A forced wave's home guard (FORCED_HOME_GUARD) stays: a squad made only of guards waits.
+		const MachLogAIBrain* pBrain = aiController.brain();
+		if( not aiController.attackGateOpen() or ( pBrain != NULL and pBrain->squadHeldAsHomeGuard( *pActor_ ) ) )
+		{
+			for( MachLogSquadron::Machines::iterator i = pActor_->machines().begin();
+				i != pActor_->machines().end(); ++i )
+			{
+				if( (*i)->isIdle() )
+					races.controller( pActor_->race() ).moveOutOfTheWay( *i, assemblyPoint_ );
+			}
+			interval = 5.0;
+			done = true;
+		}
+	}
 
 	if( not done )
 	{
@@ -284,10 +330,11 @@ PhysRelativeTime MachLogTaskAttackOperation::doUpdateWithoutCommander()
 		return 10.0;
 	}
 
-	if( doProximityCheck_ )
+	// A tiered AI's squads all assemble and wait for the gate, even those with no MINIMUM:
+	// otherwise they would be on the rampage for good and their reinforcements trickle out.
+	if( doProximityCheck_ or tieredAI() )
 	{
 		if( state_ == RAMPAGING
-			and doProximityCheck_ 
 			and noRampagingMachines() )	
 		{
 			switchToAssembleMode();	
@@ -295,7 +342,11 @@ PhysRelativeTime MachLogTaskAttackOperation::doUpdateWithoutCommander()
 
 		if( state_ == ASSEMBLING )
 		{
-			if( checkAllCloseEnoughAndDoAssemble() )
+			// A tiered AI's squad has already waited at its assembly point under the brain's
+			// gate, and the wave must leave while the gate is open: one straggler more than
+			// 50m out (often busy, so never re-ordered) would otherwise hold it until the gate
+			// closes again. attackSpecificTarget() still gathers stragglers on the way.
+			if( tieredAI() or checkAllCloseEnoughAndDoAssemble() )
 			{
 				switchToRampageMode();	
 			}	
@@ -343,8 +394,19 @@ PhysRelativeTime MachLogTaskAttackOperation::doUpdateWithoutCommander()
 		{
 			// okay, we have at least one attack-capable machine in the squad.
 
-			if( MachLogRaces::instance().findTargetClosestTo( *pCanAttackActor, &pTarget, 
-								targetSystemType_, objectType_, pCanAttackActor->position() ) )
+			bool found = MachLogRaces::instance().findTargetClosestTo( *pCanAttackActor, &pTarget,
+								targetSystemType_, objectType_, pCanAttackActor->position() );
+
+			// A tiered AI's wave heads for the race its brain chose, unless something is
+			// already close enough to fight (MachLogAIBrain::steerSquadTarget).
+			if( tieredAI() )
+			{
+				MachLogAIBrain* pBrain = MachLogRaces::instance().AIController( pActor_->race() ).brain();
+				if( pBrain != NULL and pBrain->steerSquadTarget( *pActor_, *pCanAttackActor, found ? pTarget : NULL, &pTarget ) )
+					found = true;
+			}
+
+			if( found )
 			{
 				interval = attackSpecificTarget( *pTarget );			  
 			}
@@ -439,6 +501,28 @@ MachLogTaskAttackOperation::MachLogTaskAttackOperation( PerConstructor con )
 void MachLogTaskAttackOperation::supressProximityCheck()
 {
 	doProximityCheck_ = false;
+}
+
+bool MachLogTaskAttackOperation::isRampaging() const
+{
+	return state_ == RAMPAGING;
+}
+
+bool MachLogTaskAttackOperation::usesSpecialWeapon() const
+{
+	return useIonCannon_ or useNuke_;
+}
+
+bool MachLogTaskAttackOperation::initialDelayPending() const
+{
+	return not initialDelayProcessed_ and startTime_ + initialDelay_ >= SimManager::instance().currentTime();
+}
+
+bool MachLogTaskAttackOperation::tieredAI() const
+{
+	const MachLogRaces& races = MachLogRaces::instance();
+	return races.controller( pActor_->race() ).type() == MachLogController::AI_CONTROLLER
+		and races.AIController( pActor_->race() ).difficulty() != MachLog::AI_DIFFICULTY_ORIGINAL;
 }
 
 void MachLogTaskAttackOperation::tryIonAttack()
@@ -593,7 +677,20 @@ PhysRelativeTime MachLogTaskAttackOperation::attackSpecificTarget( const MachAct
 		if( squadronMachine.objectIsCanAttack()
 			and squadronMachine.rampaging() )
 		{
-			if( not squadronMachine.asCanAttack().hasCurrentTarget() )
+			// A tiered AI's machine near the target race takes the target it matches up best
+			// against (MachLogAIBrain::preferredTargetFor); otherwise as below.
+			MachActor* pPreferred = NULL;
+			if( tieredAI() and not squadronMachine.asCanAttack().hasCurrentTarget() )
+			{
+				MachLogAIBrain* pBrain = MachLogRaces::instance().AIController( pActor_->race() ).brain();
+				if( pBrain != NULL )
+					pPreferred = pBrain->preferredTargetFor( squadronMachine );
+			}
+			if( pPreferred != NULL )
+			{
+				squadronMachine.newOperation( _NEW( MachLogAttackOperation( &squadronMachine, pPreferred, MachLogRaces::instance().AICommandId() ) ) );
+			}
+			else if( not squadronMachine.asCanAttack().hasCurrentTarget() )
 			{
 				MachLogCanAttack& canAttack = squadronMachine.asCanAttack();
 				MATHEX_SCALAR sqrWeaponRange = sqr( canAttack.getMaximumWeaponRange() );
@@ -619,10 +716,16 @@ PhysRelativeTime MachLogTaskAttackOperation::attackSpecificTarget( const MachAct
 				}
 			}
 		}
-		else
+		else if( squadronMachine.rampaging() or not tieredAI() )
 		{
 			actors.push_back( &squadronMachine );	
-		}			
+		}
+		else if( squadronMachine.isIdle() )
+		{
+			// A tiered AI's newcomer waits at home for the next wave instead of walking to
+			// the front alone.
+			MachLogRaces::instance().controller( pActor_->race() ).moveOutOfTheWay( &squadronMachine, assemblyPoint_ );
+		}
 	}
 	
 	if( not actors.empty() )
@@ -636,11 +739,15 @@ PhysRelativeTime MachLogTaskAttackOperation::attackSpecificTarget( const MachAct
 bool MachLogTaskAttackOperation::allRampagingMachinesCloseToPoint( const MexPoint2d& point ) const
 {
 	bool allCloseEnough = true;
+	// A tiered AI's newcomers wait at home, so they must not hold up the machines out front.
+	const bool onlyRampaging = tieredAI();
 
 	for( MachLogSquadron::Machines::iterator i = pActor_->machines().begin();
 		 allCloseEnough and i != pActor_->machines().end(); ++i )
 	{
 		MachLogMachine& squadronMachine = (**i);
+		if( onlyRampaging and not squadronMachine.rampaging() )
+			continue;
 		MexPoint2d machine2dPosition = squadronMachine.position();
 
 		// if any machine is too far away (>70m), then we must return false 
@@ -692,14 +799,36 @@ void MachLogTaskAttackOperation::switchToAssembleMode()
 	
 void MachLogTaskAttackOperation::switchToRampageMode()
 {
+	// A tiered AI's forced wave leaves its home guard behind (MachLogAIBrain::isHomeGuard);
+	// ORIGINAL as before.
+	const MachLogAIBrain* pBrain = tieredAI() ? MachLogRaces::instance().AIController( pActor_->race() ).brain() : NULL;
 
 	for( MachLogSquadron::Machines::iterator i = pActor_->machines().begin();
 		 i != pActor_->machines().end(); ++i )
 	{
-		(*i)->rampaging( true );
+		if( pBrain == NULL or not pBrain->isHomeGuard( **i ) )
+			(*i)->rampaging( true );
 	}
 
 	state_ = RAMPAGING;	
+}
+
+void MachLogTaskAttackOperation::recallToAssemblyPoint()
+{
+	// Tiered AIs only (called by MachLogAIBrain when a wave is losing): the machines out on
+	// the rampage head back to the assembly point and the squad waits for the next wave.
+	PRE( tieredAI() );
+	MachLogRaces& races = MachLogRaces::instance();
+	for( MachLogSquadron::Machines::iterator i = pActor_->machines().begin();
+		 i != pActor_->machines().end(); ++i )
+	{
+		if( (*i)->rampaging() )
+		{
+			(*i)->rampaging( false );
+			races.controller( pActor_->race() ).moveOutOfTheWay( *i, assemblyPoint_ );
+		}
+	}
+	state_ = ASSEMBLING;
 }
 
 bool MachLogTaskAttackOperation::noRampagingMachines() const

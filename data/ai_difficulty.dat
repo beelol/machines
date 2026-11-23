@@ -1,0 +1,267 @@
+// A I _ D I F F I C U L T Y . D A T
+//
+// Editable behaviour chart for the traditional (rules/heuristics) skirmish AI.
+// Loaded once at startup by MachLogAIDifficultyData. Edit + relaunch, no rebuild.
+//
+// Per-tier keys (one DIFFICULTY block each for EASY / MEDIUM / HARD):
+//   BASE_SPL            MAP|<path>        squad script: MAP = the map's own script (the .scn's),
+//                                         a path replaces it for every map
+//   ECON_MILITARY_SPLIT <econ%> <mil%>   share of spendable BMUs to economy / military
+//   BUDGET_LOOKAHEAD    <fraction>        fraction of projected income allowed to pre-commit
+//   SUBSIDY_CHEAT       ON|OFF            grant a broke AI 1 free BMU/tick (factory.cpp)
+//   MINERAL_KNOWLEDGE   SCOUTED|CLUSTER|ALL   mineral sites known at start. A known site must
+//                                         still be surveyed by a locator before it can be mined;
+//                                         knowing it lets the locate squads head there at any range
+//   MINERAL_PRESEED_PCT <0-100>           extra random sites pre-seeded as known (CLUSTER only)
+//   PRIORITY_MINES      <count>           mines built ahead of base buildings; any further
+//                                         mines wait until no base building can be placed
+//   SCOUT_INTERVAL      <seconds>         seconds between scouting reviews
+//   INTEL_MODE          CONTACT|DELAYED|FULL   what the AI knows of each enemy race: FULL = army
+//                                         strength and make-up, base defences, economy, refreshed
+//                                         every brain tick; DELAYED = the same, refreshed every
+//                                         120s; CONTACT = only races it has met, army head count only
+//   CIVILIAN_CAP        LOOSE|ROUGH|TIGHT how tightly economy-machine counts track need
+//
+// Modifiers applied while reading the squad script (squads only, not PRODUCTION LIST):
+//   ARMY_SCALE          <x>               multiplies AGGRESSOR/ADMINISTRATOR NUMBER counts (min 1)
+//   CARRIER_SCALE       <x>               multiplies RESOURCE_CARRIER NUMBER counts (min 1)
+//   ATTACK_DELAY_SCALE  <x>               multiplies the DELAY of AI ATTACK lines
+//   IGNORE_DO           YES|NO            YES: attack squads ignore DO <n> and reinforce forever
+//   ECONOMY_FIRST       YES|NO            YES: factory priority at least 3 for GEO_LOCATOR,
+//                                         2 for RESOURCE_CARRIER, 1 for CONSTRUCTOR
+//   CONSTRUCTOR_SCALE   <x>               multiplies level-1 CONSTRUCTOR NUMBER counts (never fewer)
+//   ATTACK_TIMING       BRAIN|SCRIPT      BRAIN: attack squads ignore their DELAY and go when the
+//                                         brain's gate opens; SCRIPT: DELAY x ATTACK_DELAY_SCALE
+//                                         applies as well. USE NUKE/ION squads keep their DELAY.
+//   (An attack squad's MINIMUM is always clamped to the squad's total size.)
+//
+// Commander brain (state machine BOOTSTRAP -> BUILD_UP <-> ASSAULT, DEFEND, RECOVER; seconds).
+// "Mines" below are complete mines; the economy is running once any ore has been delivered.
+//   PRODUCTION_FOCUS    <n>               attack squads are filled in script order, this many at a
+//                                         time (incomplete ones a factory can build for now)
+//   BOOTSTRAP_MINES     <n>               BOOTSTRAP ends at this many mines...
+//   BOOTSTRAP_CARRIERS  <n>               ...and this many resource carriers
+//   BOOTSTRAP_TIMEOUT   <secs>            ...or after this long
+//   HOME_RADIUS         <metres>          machines this near the pod are at home (armyHome/armyOut)
+//   WAVE_SIZE           <n>               machines ready in attack squads to release the first wave
+//   WAVE_GROWTH         <n>               added to that per wave released
+//   WAVE_MAX            <n>               cap on the wave target
+//   WAVE_MIN            <n>               ready machines to release a wave anyway after BUILD_UP_TIMEOUT
+//   FIRST_ASSAULT_NOT_BEFORE <secs>       no wave before this game time
+//   ASSAULT_WINDOW      <secs>            the gate is open this long per wave, then reinforcements
+//                                         mass at home for the next one
+//   BUILD_UP_TIMEOUT    <secs>
+//   ASSAULT_MAX_TIME    <secs>            after the window, an assault ends after this long, when the
+//   REGROUP_FRACTION    <x>               machines out fall to this fraction of those launched, or
+//                                         when the next wave is ready
+//   DEFEND_THREAT       <n>               hostile fighting machines near the pod that trigger DEFEND
+//                                         (twice this during an ASSAULT)
+//   DEFEND_RADIUS       <metres>          "near the pod"
+//   DEFEND_CLEAR_TIME   <secs>            no threat for this long ends DEFEND
+//   RECOVER_BANK        <bmu>             below this with no income and no mine or no carrier for
+//                                         60s: RECOVER (from BOOTSTRAP or BUILD_UP)
+//   ECONOMY_RESERVE     <bmu>             until ore is delivered (and in RECOVER) a constructor only
+//                                         starts a non-economy building if bank >= its cost + this +
+//                                         the unpaid cost of buildings in progress; at or below this
+//                                         bank non-economy machines and research are held (always in
+//                                         RECOVER). Economy = mines, smelters, locators, carriers and
+//                                         constructors while fewer than 2
+//   RECOVER_STIPEND     ON|OFF            in RECOVER a broke payment on an economy item still adds 1 BMU
+//   MIN_STATE_TIME      <secs>            a state is held this long before leaving (except to DEFEND)
+//   ASSAULT_DEFCON      LOW|NORMAL|HIGH   race DefCon during an assault
+//
+// Fighting smart. Strength = the game's militaryStrength() (cost x hit point ratio). The matchup
+// advantage of one army over another comes from the unit data (hit points, armour, speed,
+// accuracy, weapon damage/range/burst/reload): see knowledge/ai-difficulty.md.
+//   ATTACK_ADVANTAGE    <x>               a wave leaves only when its strength x matchup advantage
+//                                         >= x times the target race's army AT HOME (its fighting
+//                                         machines within HOME_RADIUS of its base; those out in the
+//                                         field do not count) + DEFENCE_WEIGHT x its turrets there.
+//                                         Intel per tier:
+//                                         live (FULL), 120 s old (DELAYED); CONTACT has only the
+//                                         head count, so Easy still compares with the whole army
+//   DEFENCE_WEIGHT      <fraction>        the target's turret strength counts x this in the advantage
+//                                         check and in target choice (turrets are fixed, can be
+//                                         outranged or flanked and cover only part of a base)
+//   ATTACK_TIMEOUT      <secs>            forced attack: after this long without a wave out (since the
+//                                         last assault ended, or the match start; from game time
+//                                         FIRST_ASSAULT_NOT_BEFORE, with at least WAVE_MIN machines)
+//                                         a wave leaves without the advantage check and takes every
+//                                         attack squad's machines at home, below its MINIMUM too,
+//                                         except squads below their MINIMUM that production is
+//                                         filling now (the defence) and the home guard below. 0 = never
+//   FORCED_HOME_GUARD   <fraction> <min> <threat>   what a forced wave leaves at home: the most of
+//                                         <min> machines, <fraction> of the machines it would take,
+//                                         and enough defenders that their strength x matchup advantage
+//                                         >= <threat> x the largest hostile army the intel knows of.
+//                                         Best defenders first (matchup score against that army); the
+//                                         guard stays for the wave's window, then joins the next wave.
+//                                         The wave waits until WAVE_MIN can go besides <min>; the
+//                                         fraction and threat parts never cut it below WAVE_MIN. 0 0 0 = none
+//   RETREAT_RATIO       <x>               a wave out is recalled when its strength x advantage falls
+//                                         below x times the enemy strength near it (machines + turrets
+//                                         x DEFENCE_WEIGHT, as in the advantage check; 0 = never)
+//   COUNTER_LEAN        <0..1>            at most this fraction of attack-squad machine requests is
+//                                         swapped for a machine that matches up better against the
+//                                         target (another missing machine of the squad, or the same
+//                                         type in another make a factory can build now)
+//
+// Tier summary:
+//   Lever                       Easy              Medium                     Hard
+//   Money subsidy cheat         off               off                        off
+//   Mineral knowledge           scout only        home cluster + guesses     ~whole map
+//   Enemy intel                 contact, counts   every 120s                 live
+//   Attack advantage / retreat  0.6 / never       1.0 / 0.5                  1.2 / 0.7
+//   Defence weight              1.0               0.6                        0.4
+//   Forced attack after         never             10 min without a wave      4 min without a wave
+//   Forced wave home guard      n/a               none                       25%, at least 2, and 0.5 x the
+//                                                                            largest enemy army (best defenders)
+//   Counter-lean                none              30% of requests            50% of requests
+//   Squad script                map's own         map's own                  map's own
+//   Army / carriers / dozers    x0.6 / x0.5 / x1  x1 / x1 / x1.5             x1.4 / x1.5 / x2
+//   Squads filled at once       1                 2                          3
+//   First wave                  4 ready, >= 8:00  6 ready, >= 5:00           6 ready, >= 2:30
+
+DIFFICULTY EASY
+	BASE_SPL            MAP
+	ECON_MILITARY_SPLIT 70 30
+	BUDGET_LOOKAHEAD    0.0
+	SUBSIDY_CHEAT       OFF
+	MINERAL_KNOWLEDGE   SCOUTED
+	MINERAL_PRESEED_PCT 0
+	PRIORITY_MINES      2
+	SCOUT_INTERVAL      90
+	INTEL_MODE          CONTACT
+	CIVILIAN_CAP        LOOSE
+	ARMY_SCALE          0.6
+	CARRIER_SCALE       0.5
+	ATTACK_DELAY_SCALE  1.5
+	IGNORE_DO           YES
+	ECONOMY_FIRST       YES
+	CONSTRUCTOR_SCALE   1.0
+	ATTACK_TIMING       BRAIN
+	PRODUCTION_FOCUS    1
+	BOOTSTRAP_MINES     1
+	BOOTSTRAP_CARRIERS  1
+	BOOTSTRAP_TIMEOUT   300
+	HOME_RADIUS         400
+	WAVE_SIZE           4
+	WAVE_GROWTH         1
+	WAVE_MAX            10
+	WAVE_MIN            2
+	FIRST_ASSAULT_NOT_BEFORE 480
+	ASSAULT_WINDOW      45
+	BUILD_UP_TIMEOUT    420
+	ASSAULT_MAX_TIME    300
+	REGROUP_FRACTION    0.3
+	DEFEND_THREAT       3
+	DEFEND_RADIUS       250
+	DEFEND_CLEAR_TIME   30
+	RECOVER_BANK        30
+	ECONOMY_RESERVE     250
+	RECOVER_STIPEND     ON
+	MIN_STATE_TIME      20
+	ASSAULT_DEFCON      NORMAL
+	ATTACK_ADVANTAGE    0.6
+	DEFENCE_WEIGHT      1.0
+	ATTACK_TIMEOUT      0
+	FORCED_HOME_GUARD   0    0 0
+	RETREAT_RATIO       0
+	COUNTER_LEAN        0
+END DIFFICULTY
+
+DIFFICULTY MEDIUM
+	BASE_SPL            MAP
+	ECON_MILITARY_SPLIT 55 45
+	BUDGET_LOOKAHEAD    0.5
+	SUBSIDY_CHEAT       OFF
+	MINERAL_KNOWLEDGE   CLUSTER
+	MINERAL_PRESEED_PCT 30
+	PRIORITY_MINES      3
+	SCOUT_INTERVAL      45
+	INTEL_MODE          DELAYED
+	CIVILIAN_CAP        ROUGH
+	ARMY_SCALE          1.0
+	CARRIER_SCALE       1.0
+	ATTACK_DELAY_SCALE  1.0
+	IGNORE_DO           YES
+	ECONOMY_FIRST       YES
+	CONSTRUCTOR_SCALE   1.5
+	ATTACK_TIMING       BRAIN
+	PRODUCTION_FOCUS    2
+	BOOTSTRAP_MINES     2
+	BOOTSTRAP_CARRIERS  2
+	BOOTSTRAP_TIMEOUT   300
+	HOME_RADIUS         400
+	WAVE_SIZE           6
+	WAVE_GROWTH         2
+	WAVE_MAX            20
+	WAVE_MIN            3
+	FIRST_ASSAULT_NOT_BEFORE 300
+	ASSAULT_WINDOW      45
+	BUILD_UP_TIMEOUT    360
+	ASSAULT_MAX_TIME    360
+	REGROUP_FRACTION    0.3
+	DEFEND_THREAT       3
+	DEFEND_RADIUS       250
+	DEFEND_CLEAR_TIME   30
+	RECOVER_BANK        30
+	ECONOMY_RESERVE     250
+	RECOVER_STIPEND     ON
+	MIN_STATE_TIME      20
+	ASSAULT_DEFCON      NORMAL
+	ATTACK_ADVANTAGE    1.0
+	DEFENCE_WEIGHT      0.6
+	ATTACK_TIMEOUT      600
+	FORCED_HOME_GUARD   0    0 0
+	RETREAT_RATIO       0.5
+	COUNTER_LEAN        0.3
+END DIFFICULTY
+
+DIFFICULTY HARD
+	BASE_SPL            MAP
+	ECON_MILITARY_SPLIT 45 55
+	BUDGET_LOOKAHEAD    1.0
+	SUBSIDY_CHEAT       OFF
+	MINERAL_KNOWLEDGE   ALL
+	MINERAL_PRESEED_PCT 100
+	PRIORITY_MINES      4
+	SCOUT_INTERVAL      30
+	INTEL_MODE          FULL
+	CIVILIAN_CAP        TIGHT
+	ARMY_SCALE          1.4
+	CARRIER_SCALE       1.5
+	ATTACK_DELAY_SCALE  0.7
+	IGNORE_DO           YES
+	ECONOMY_FIRST       YES
+	CONSTRUCTOR_SCALE   2.0
+	ATTACK_TIMING       BRAIN
+	PRODUCTION_FOCUS    3
+	BOOTSTRAP_MINES     3
+	BOOTSTRAP_CARRIERS  3
+	BOOTSTRAP_TIMEOUT   300
+	HOME_RADIUS         400
+	WAVE_SIZE           6
+	WAVE_GROWTH         3
+	WAVE_MAX            36
+	WAVE_MIN            4
+	FIRST_ASSAULT_NOT_BEFORE 150
+	ASSAULT_WINDOW      45
+	BUILD_UP_TIMEOUT    300
+	ASSAULT_MAX_TIME    420
+	REGROUP_FRACTION    0.3
+	DEFEND_THREAT       2
+	DEFEND_RADIUS       300
+	DEFEND_CLEAR_TIME   30
+	RECOVER_BANK        30
+	ECONOMY_RESERVE     250
+	RECOVER_STIPEND     ON
+	MIN_STATE_TIME      20
+	ASSAULT_DEFCON      HIGH
+	ATTACK_ADVANTAGE    1.2
+	DEFENCE_WEIGHT      0.4
+	ATTACK_TIMEOUT      240
+	FORCED_HOME_GUARD   0.25 2 0.5
+	RETREAT_RATIO       0.7
+	COUNTER_LEAN        0.5
+END DIFFICULTY

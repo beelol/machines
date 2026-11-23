@@ -44,6 +44,7 @@
 #include "machlog/network.hpp"
 #include "machlog/messbrok.hpp"
 #include "machlog/cntrl.hpp"
+#include "machlog/cntrl_ai.hpp"
 
 #ifndef _INLINE
     #include "machlog/hwlab.ipp"
@@ -200,7 +201,21 @@ PhysRelativeTime MachLogHardwareLab::update( const PhysRelativeTime& alteredMaxC
 				ensureLabAnimationIsOff();
 			}
 
-			if( availableResearchUnits > 0 )
+			// A tiered AI's commander may hold research to keep money for its economy: the lab
+			// then pays and researches nothing, and held time earns no credit. ORIGINAL AIs have
+			// no brain and never hold.
+			bool researchHeld = false;
+			if( MachLogRaces::instance().controller( race() ).type() == MachLogController::AI_CONTROLLER )
+			{
+				const MachLogAIController& aiController =
+					_STATIC_CAST( const MachLogAIController&, MachLogRaces::instance().controller( race() ) );
+				researchHeld = aiController.difficulty() != MachLog::AI_DIFFICULTY_ORIGINAL
+					and aiController.holdsResearch();
+				if( researchHeld )
+					lastUpdateTime_ = timeNow;
+			}
+
+			if( availableResearchUnits > 0 and not researchHeld )
 			{
 				lastUpdateTime_ = timeNow;
 

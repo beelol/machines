@@ -1,0 +1,35 @@
+// EASY skirmish AI baseline. Tiny roster, weak late attack, short scouting.
+// The adaptive brain caps/affords on top of this; kept deliberately small so
+// an easy AI never floods the map with idle machines.
+PRODUCTION LIST
+N_RESOURCE_CARRIERS 1 1
+N_MINES         1 2
+N_CONSTRUCTORS  1 3
+N_GEO_LOCATORS  1 4
+END PRODUCTION LIST
+
+SQUADRONS
+SQUAD
+AI CONSTRUCT
+NUMBER 1 0 CONSTRUCTOR 1 DOZER
+NUMBER 1 0 RESOURCE_CARRIER 1
+END SQUAD
+
+SQUAD
+AI LOCATE SITES 3 RANGE_POD 300
+NUMBER 1 0 GEO_LOCATOR 1
+END SQUAD
+
+SQUAD
+// A small raiding party that keeps replacing its losses. It needs MINIMUM machines to
+// set off, so MINIMUM must be less than the squad's size or it never attacks at all.
+// No "DO <n>": that retires the squad for good a few seconds after it is first ready.
+AI ATTACK DELAY 10 NONE MINIMUM 3 ASSEMBLY 1
+NUMBER 2 0 AGGRESSOR 1 GRUNT R_BOLTER
+NUMBER 2 0 AGGRESSOR 2 GRUNT L_BOLTER
+END SQUAD
+
+SQUAD
+AI ATTACK DELAY 300 NONE MINIMUM 2 ASSEMBLY 0
+NUMBER 2 0 AGGRESSOR 1 GRUNT R_BOLTER
+END SQUAD

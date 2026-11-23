@@ -1,0 +1,2205 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Viewer</title>
+<style>
+:root {
+  --bg: #0e1116; --panel: #151a21; --panel-2: #1b2129; --line: #29313c; --line-2: #36404d;
+  --text: #d6dce4; --muted: #8792a2; --faint: #5b6574; --accent: #7aa7ff;
+  --ok: #4cc38a; --warn: #e8b04a; --bad: #f0645a; --ink: #0b0e12;
+  --map-bg: #0b0e12; --map-world: #11161d; --map-grid: #1a212a; --map-text: #c7cfda;
+  --race-red: #f2615a; --race-blue: #4d9bff; --race-green: #45c486; --race-yellow: #e9c440;
+  /* state colours, assigned to meta.fsm.states in order */
+  --st0: #7d6fdb; --st1: #2ea89e; --st2: #e07d3c; --st3: #cf4f92; --st4: #a49554;
+  --st5: #5b8fd0; --st6: #8bb04a; --st7: #b0683e;
+  /* decision kind tags */
+  --k-mine: #c9a24a; --k-construction: #5aa2c9; --k-hold: #8a8fa0; --k-gate: #b98ad9;
+  --k-assault: #e0703c; --k-defend: #d14f8d; --k-defcon: #e8b04a; --k-scout: #4fb3a9;
+  --k-production: #6c8ee0; --k-recover: #8fb04f; --k-other: #6b7380;
+  --radius: 6px;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--bg); color: var(--text);
+  font: 13px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: 100vh; overflow: hidden;
+}
+button, select { font: inherit; color: inherit; }
+.muted { color: var(--muted); }
+.small { font-size: 11px; }
+.mono, .clock, .feed time, .kv .v { font-variant-numeric: tabular-nums; }
+.spacer { flex: 1; }
+
+/* ---- top bar */
+#top {
+  display: flex; align-items: center; gap: 10px; padding: 6px 10px; min-height: 42px;
+  background: var(--panel); border-bottom: 1px solid var(--line); white-space: nowrap;
+}
+.brand { font-weight: 600; letter-spacing: .02em; color: var(--muted); }
+.logname { font-weight: 600; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+.badge {
+  font-size: 11px; font-weight: 700; letter-spacing: .06em; padding: 2px 7px; border-radius: 10px;
+  border: 1px solid var(--line-2); color: var(--muted); display: inline-flex; align-items: center; gap: 5px;
+}
+.badge::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.badge.live { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
+.badge.live::before { animation: pulse 1.4s ease-in-out infinite; }
+.badge.ended, .badge.replay { color: var(--accent); }
+.badge.waiting { color: var(--warn); }
+.badge.lost { color: var(--bad); }
+@keyframes pulse { 50% { opacity: .25; } }
+.status { color: var(--muted); max-width: 340px; overflow: hidden; text-overflow: ellipsis; }
+.btn {
+  background: var(--panel-2); border: 1px solid var(--line-2); border-radius: var(--radius);
+  padding: 3px 9px; cursor: pointer; line-height: 18px;
+}
+.btn:hover:not(:disabled) { border-color: var(--faint); }
+.btn:disabled { opacity: .45; cursor: default; }
+.btn[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 22%, var(--panel-2)); border-color: var(--accent); }
+#playBtn { width: 34px; padding: 3px 0; text-align: center; }
+.clock { font-size: 15px; font-weight: 600; min-width: 54px; text-align: right; }
+.seg { display: inline-flex; }
+.seg .btn { border-radius: 0; margin-left: -1px; padding: 3px 7px; }
+.seg .btn:first-child { border-radius: var(--radius) 0 0 var(--radius); margin-left: 0; }
+.seg .btn:last-child { border-radius: 0 var(--radius) var(--radius) 0; }
+select { background: var(--panel-2); border: 1px solid var(--line-2); border-radius: var(--radius); padding: 3px 6px; max-width: 260px; }
+#bad { cursor: help; }
+
+/* ---- main */
+#main {
+  display: grid; grid-template-columns: minmax(330px, 1fr) minmax(0, 1.9fr); gap: 8px; padding: 8px; min-height: 0;
+}
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); min-height: 0; }
+.panel-head { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-bottom: 1px solid var(--line); min-height: 32px; }
+.panel-head h2 { font-size: 12px; font-weight: 600; margin: 0; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+#mapPanel { display: flex; flex-direction: column; }
+#mapWrap { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--map-bg); cursor: grab; touch-action: none; }
+#mapWrap.dragging { cursor: grabbing; }
+#map { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.map-note { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); color: var(--muted); text-align: center; pointer-events: none; max-width: 80%; }
+#readout { position: absolute; left: 8px; bottom: 6px; font-size: 11px; color: var(--map-text); background: color-mix(in srgb, var(--map-bg) 80%, transparent); padding: 1px 5px; border-radius: 4px; pointer-events: none; }
+#axisHint { position: absolute; right: 8px; bottom: 6px; font-size: 11px; color: var(--faint); pointer-events: none; }
+#legend { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 6px 8px; border-top: 1px solid var(--line); font-size: 11px; color: var(--muted); }
+#legend .it { display: inline-flex; align-items: center; gap: 5px; }
+#legend details { flex-basis: 100%; }
+#legend summary { cursor: pointer; color: var(--faint); }
+#legend .kinds { margin-top: 3px; line-height: 1.6; }
+.sw { width: 10px; height: 10px; display: inline-block; border-radius: 2px; }
+.sw.dot { border-radius: 50%; width: 8px; height: 8px; }
+.sw.hollow { background: transparent !important; border: 1.5px solid var(--muted); }
+.sw.tri { width: 0; height: 0; border-left: 5px solid transparent; border-right: 5px solid transparent; border-bottom: 9px solid var(--muted); border-radius: 0; }
+.sw.ring { border-radius: 50%; border: 1.5px solid var(--muted); background: transparent; }
+
+#drawers { position: fixed; top: 48px; right: 8px; z-index: 5; width: min(820px, calc(100vw - 16px)); max-height: calc(100vh - 250px);
+  display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+#drawers .panel { pointer-events: auto; display: flex; flex-direction: column; min-height: 0; box-shadow: 0 8px 28px rgba(0, 0, 0, .45); }
+#drawers .panel[hidden] { display: none; }
+.drawer-body { overflow: auto; min-height: 0; padding: 4px 8px 8px; }
+#tuningPanel { flex: 1 1 auto; }
+#summaryPanel { flex: none; }
+.close { background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 16px; line-height: 1; padding: 0 4px; }
+.close:hover { color: var(--text); }
+table.grid { border-collapse: collapse; width: 100%; font-size: 12px; font-variant-numeric: tabular-nums; }
+table.grid th, table.grid td { padding: 2px 8px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
+table.grid th { color: var(--muted); font-weight: 600; font-size: 11px; position: sticky; top: 0; background: var(--panel); }
+table.grid th:first-child, table.grid td:first-child { text-align: left; }
+table.grid td.k { color: var(--text); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; }
+table.grid tr.diff td.k { color: var(--warn); }
+table.grid td.odd { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--text); }
+table.grid td.na { color: var(--faint); }
+table.grid th.used { color: var(--text); }
+table.grid th small { display: block; font-weight: 400; color: var(--faint); font-size: 10px; }
+table.grid td.st span { padding: 0 6px; border-radius: 3px; color: var(--ink); font-weight: 600; }
+.tune-tools { display: flex; gap: 10px; align-items: center; padding: 6px 8px 2px; font-size: 12px; color: var(--muted); }
+.tune-tools input[type=search] { background: var(--panel-2); border: 1px solid var(--line-2); border-radius: var(--radius); color: var(--text); padding: 3px 7px; font: inherit; width: 200px; }
+
+#aiPanels {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); grid-auto-rows: minmax(560px, 100%);
+  gap: 8px; overflow: auto; min-height: 0;
+}
+.empty { display: grid; place-items: center; color: var(--muted); border: 1px dashed var(--line-2); border-radius: var(--radius); padding: 20px; text-align: center; }
+.ai { display: flex; flex-direction: column; overflow: hidden; }
+.ai-head { gap: 6px; flex-wrap: nowrap; white-space: nowrap; }
+.chip { width: 11px; height: 11px; border-radius: 3px; flex: none; }
+.ai-head .name { font-weight: 700; }
+.tier { font-size: 10px; font-weight: 700; letter-spacing: .05em; padding: 1px 5px; border-radius: 4px; background: var(--panel-2); border: 1px solid var(--line-2); color: var(--muted); }
+.script { color: var(--faint); font-size: 11px; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }
+.statebadge { font-weight: 600; padding: 1px 7px; border-radius: 4px; color: var(--ink); }
+.dur { color: var(--muted); font-size: 12px; min-width: 38px; text-align: right; }
+.fsm { width: 100%; height: 182px; display: block; flex: none; }
+.fsm .node rect { fill: var(--panel-2); stroke: var(--line-2); stroke-width: 1; }
+.fsm .node text { fill: var(--muted); font-size: 10.5px; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
+.fsm .node { cursor: help; }
+.fsm .node.cur rect { stroke-width: 2; fill: var(--panel); }
+.fsm .node.cur text { fill: var(--text); font-weight: 700; }
+.fsm .node.extra rect { stroke-dasharray: 3 2; }
+.fsm .edge { cursor: pointer; }
+.fsm .edge .line { fill: none; stroke: var(--line-2); stroke-width: 1.2; }
+.fsm .edge .hit { fill: none; stroke: transparent; stroke-width: 10; }
+/* arrow labels are hidden unless the arrow is the last transition, hovered, pinned or peeked from the list below */
+.fsm .edge text { display: none; fill: var(--text); font-size: 8.5px; text-anchor: middle; dominant-baseline: central; paint-order: stroke; stroke: var(--panel); stroke-width: 3.5px; stroke-linejoin: round; pointer-events: none; }
+.fsm .edge:hover text, .fsm .edge.pinned text, .fsm .edge.peek text, .fsm .edge.last text { display: inline; }
+.fsm .edge:hover .line, .fsm .edge.pinned .line, .fsm .edge.peek .line { stroke: var(--muted); stroke-width: 1.8; }
+.fsm .edge.last .line { stroke: var(--accent); stroke-width: 2.2; }
+.fsm .edge.last text { fill: var(--accent); font-weight: 700; }
+.scripted { margin: 10px; padding: 14px 12px; border: 1px dashed var(--line-2); border-radius: var(--radius); color: var(--muted); text-align: center; flex: none; }
+.scripted b { color: var(--text); font-weight: 600; }
+.next { padding: 4px 10px 6px; border-bottom: 1px solid var(--line); font-size: 11.5px; max-height: 112px; overflow: auto; flex: none; }
+.next .nh { color: var(--faint); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; margin-bottom: 1px; }
+.next ul { list-style: none; margin: 0; padding: 0; }
+.next li { padding: 1px 3px; border-radius: 3px; line-height: 1.3; }
+.next li:hover { background: var(--panel-2); }
+.next .to { font-weight: 600; white-space: nowrap; }
+.next .lb { color: var(--text); }
+.next .wh { color: var(--muted); }
+.next .none { color: var(--faint); }
+.wave { display: flex; align-items: center; gap: 8px; padding: 4px 10px; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--muted); flex: none; }
+.wave .wl { color: var(--faint); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
+.wave .bar { position: relative; width: 90px; height: 9px; border-radius: 5px; background: var(--panel-2); border: 1px solid var(--line-2); overflow: hidden; flex: none; }
+.wave .bar i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--k-assault); }
+.wave .bar.full i { background: var(--ok); }
+.wave b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.elim { font-size: 10px; font-weight: 700; letter-spacing: .05em; color: var(--bad); border: 1px solid currentColor; border-radius: 4px; padding: 0 4px; }
+.fsm .ah { fill: var(--line-2); }
+.fsm .ahh { fill: var(--accent); }
+.fsm-info { padding: 3px 10px 6px; font-size: 12px; color: var(--muted); min-height: 36px; border-bottom: 1px solid var(--line); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+.fsm-info b { color: var(--text); font-weight: 600; }
+.fsm-info.hover { color: var(--text); }
+.goal { padding: 6px 10px; font-size: 13px; border-bottom: 1px solid var(--line); }
+.goal::before { content: "Goal  "; color: var(--faint); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
+.sensors { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 1px 10px; padding: 6px 10px; }
+.kv { display: flex; justify-content: space-between; gap: 6px; font-size: 12px; min-width: 0; }
+.kv .k { color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+.kv .v { color: var(--text); }
+.kv.up .v { color: var(--ok); }
+.kv.down .v { color: var(--warn); }
+.kv.up .v::after { content: " \25B2"; font-size: 8px; vertical-align: 1px; }
+.kv.down .v::after { content: " \25BC"; font-size: 8px; vertical-align: 1px; }
+.kv.chg .v::after { content: " \2022"; }
+.flags { display: flex; flex-wrap: wrap; gap: 4px; padding: 2px 10px 7px; border-bottom: 1px solid var(--line); min-height: 8px; }
+.fl { font-size: 11px; padding: 0 6px; border-radius: 9px; border: 1px solid var(--line-2); color: var(--faint); }
+.fl.on { color: var(--text); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.fl.str { color: var(--muted); }
+.fl.str b { color: var(--text); font-weight: 600; }
+.fl.chgd { box-shadow: 0 0 0 1px var(--warn); }
+.feed-head { display: flex; justify-content: space-between; padding: 5px 10px 3px; font-size: 11px; color: var(--faint); text-transform: uppercase; letter-spacing: .05em; }
+.feed { list-style: none; margin: 0; padding: 0 4px 6px; overflow: auto; flex: 1; min-height: 60px; }
+.feed li { display: grid; grid-template-columns: 38px auto 1fr; gap: 6px; align-items: baseline; padding: 2px 6px; border-radius: 4px; font-size: 12px; }
+.feed li.geo { cursor: pointer; }
+.feed li.geo:hover { background: var(--panel-2); }
+.feed li.geo .txt::after { content: " \2316"; color: var(--faint); }
+.feed time { color: var(--faint); font-size: 11px; }
+.tag { font-size: 10px; font-weight: 700; padding: 0 5px; border-radius: 3px; color: var(--ink); white-space: nowrap; }
+.feed .txt { color: var(--text); overflow-wrap: anywhere; }
+.feed .more { color: var(--faint); display: block; text-align: center; font-size: 11px; }
+
+/* ---- timeline */
+#timeline { background: var(--panel); border-top: 1px solid var(--line); }
+.tl-head { display: flex; align-items: center; gap: 10px; padding: 4px 10px; font-size: 11px; min-height: 24px; flex-wrap: wrap; }
+#stateLegend { display: inline-flex; gap: 10px; flex-wrap: wrap; }
+#stateLegend .it { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); }
+#tlHover { color: var(--text); }
+#tlWrap { position: relative; height: 196px; }
+#tl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: col-resize; touch-action: none; }
+#tlSelects select { position: absolute; left: 6px; width: 92px; font-size: 11px; padding: 1px 3px; }
+
+#drop {
+  position: fixed; inset: 0; display: none; place-items: center; z-index: 10;
+  background: color-mix(in srgb, var(--bg) 82%, transparent); border: 2px dashed var(--accent); color: var(--text); font-size: 18px;
+}
+#drop.on { display: grid; }
+</style>
+</head>
+<body>
+<header id="top">
+  <span class="brand">AI viewer</span>
+  <span id="logName" class="logname" title="">no log</span>
+  <span id="badge" class="badge">IDLE</span>
+  <span id="statusText" class="status"></span>
+  <button id="playBtn" class="btn" title="Play / pause (space)">&#9654;</button>
+  <span class="clock" id="clock" title="Current game time">00:00</span><span id="clockTotal" class="muted mono">/ 00:00</span>
+  <span class="seg" id="speeds" title="Playback speed"></span>
+  <button id="followBtn" class="btn" aria-pressed="false" title="Jump to and stay at the newest data">Follow live</button>
+  <span class="spacer"></span>
+  <button id="summaryBtn" class="btn" aria-pressed="false" title="Match summary: one row per AI at the current time">Summary</button>
+  <button id="tuningBtn" class="btn" aria-pressed="false" title="Tuning: meta.params per tier">Tuning</button>
+  <span id="bad" class="muted small" hidden></span>
+  <select id="logSel" hidden title="Choose a log from the server's log directory"></select>
+  <button id="openBtn" class="btn" title="Open a .jsonl log from disk (or drop one on the page)">Open file&hellip;</button>
+  <input type="file" id="fileInput" accept=".jsonl,.json,.log,.txt,application/x-ndjson" hidden>
+</header>
+
+<main id="main">
+  <section id="mapPanel" class="panel">
+    <div class="panel-head">
+      <h2>Map</h2><span id="snapInfo" class="muted small"></span><span class="spacer"></span>
+      <button id="trailsBtn" class="btn small" aria-pressed="false" title="Trails of fighting machines (A, D) over the last 60 game seconds (needs ids in snapshots)">Trails</button>
+      <button id="flipBtn" class="btn small" title="Which way world +y points on screen">+y up</button>
+      <button id="resetBtn" class="btn small" title="Reset zoom and pan (or double-click the map)">Reset view</button>
+    </div>
+    <div id="mapWrap">
+      <canvas id="map"></canvas>
+      <div id="mapNote" class="map-note"></div>
+      <div id="readout"></div>
+      <div id="axisHint"></div>
+    </div>
+    <div id="legend"></div>
+  </section>
+  <section id="aiPanels"><div class="empty">No AI races yet. Open a log, drop one on the page, or start <code>serve.py</code>.</div></section>
+</main>
+
+<footer id="timeline">
+  <div class="tl-head"><span class="muted">States</span><span id="stateLegend"></span><span class="spacer"></span><span id="tlHover"></span></div>
+  <div id="tlWrap"><canvas id="tl"></canvas><div id="tlSelects"></div></div>
+</footer>
+<div id="drawers">
+  <section id="summaryPanel" class="panel" hidden>
+    <div class="panel-head"><h2>Match summary</h2><span id="summaryAt" class="muted small"></span><span class="spacer"></span><button class="close" data-close="summary" title="Close">&times;</button></div>
+    <div class="drawer-body" id="summaryBody"></div>
+  </section>
+  <section id="tuningPanel" class="panel" hidden>
+    <div class="panel-head"><h2>Tuning</h2><span id="tuningInfo" class="muted small"></span><span class="spacer"></span><button class="close" data-close="tuning" title="Close">&times;</button></div>
+    <div class="tune-tools">
+      <input id="tuneFilter" type="search" placeholder="Filter keys" aria-label="Filter parameter keys">
+      <label><input id="tuneDiff" type="checkbox"> only keys that differ between tiers</label>
+    </div>
+    <div class="drawer-body" id="tuningBody"></div>
+  </section>
+</div>
+<div id="drop">Drop a .jsonl telemetry log to replay it</div>
+
+<script id="logmodel">
+/* ======================================================================
+ * LogModel: parsing, indexing and state-at-time queries for the AI
+ * telemetry log (SCHEMA.md). No DOM access here; test-model.js loads this
+ * <script> block in Node.
+ *
+ *   var m = new LogModel();
+ *   m.append(text)        feed any chunk of text; partial trailing lines are kept
+ *   m.finish()            treat a trailing line without "\n" as complete (whole files)
+ *   m.stateAt(race, t)    {state, since, tick, transition} or null
+ *   m.snapshotAt(t)       latest snapshot with snapshot.t <= t, parsed lazily
+ *   m.interpAt(t)         like snapshotAt, machines interpolated by id between snapshots
+ *   m.trailsAt(t, s, k)   recent paths of machines of kinds k over the last s seconds
+ *   m.summaryAt(race, t)  match-summary row for one AI
+ *   m.pods()              each race's start (pod) position
+ *   m.paramsTable()       meta.params as rows (key) x columns (tier)
+ * ====================================================================== */
+var LogModel = (function () {
+  'use strict';
+  var DEFAULT_RACES = ['RED', 'BLUE', 'GREEN', 'YELLOW'];
+  var SNAP_CACHE = 64;
+  var DEFAULT_WORLD = { minX: 0, minY: 0, maxX: 2000, maxY: 2000 };
+  var TIER_ORDER = ['EASY', 'MEDIUM', 'HARD', 'ORIGINAL'];
+  var SCRIPTED = 'ORIGINAL';          // state id of an AI that runs the original scripted AI
+  var MAX_INTERP_GAP = 30;            // game s: do not interpolate across a bigger snapshot gap
+  var NONE = Object.freeze([]);
+  /** Sensor display order (most useful first); others follow alphabetically. */
+  var SENSOR_ORDER = ['bmu', 'income', 'mines', 'carriers', 'surveyed', 'known', 'army', 'armyHome', 'armyOut',
+    'ready', 'waveTarget', 'enemyArmy', 'threat', 'constructors', 'factories', 'constructions', 'score',
+    'milBuilt', 'kills', 'losses'];
+
+  function isNum(v) { return typeof v === 'number' && isFinite(v); }
+  function isInt(v) { return typeof v === 'number' && Math.floor(v) === v && isFinite(v); }
+  function isObj(v) { return v !== null && typeof v === 'object' && !Array.isArray(v); }
+  /** index of the first item with item.t > t */
+  function upper(arr, t) {
+    var lo = 0, hi = arr.length;
+    while (lo < hi) { var m = (lo + hi) >>> 1; if (arr[m].t <= t) lo = m + 1; else hi = m; }
+    return lo;
+  }
+  /** index of the first item with item.t >= t */
+  function lower(arr, t) {
+    var lo = 0, hi = arr.length;
+    while (lo < hi) { var m = (lo + hi) >>> 1; if (arr[m].t < t) lo = m + 1; else hi = m; }
+    return lo;
+  }
+  function upperNum(arr, t) {
+    var lo = 0, hi = arr.length;
+    while (lo < hi) { var m = (lo + hi) >>> 1; if (arr[m] <= t) lo = m + 1; else hi = m; }
+    return lo;
+  }
+  function pushSorted(arr, item) {
+    var n = arr.length;
+    if (!n || arr[n - 1].t <= item.t) arr.push(item); else arr.splice(upper(arr, item.t), 0, item);
+  }
+  function pushSortedNum(arr, v) {
+    var n = arr.length;
+    if (!n || arr[n - 1] < v) arr.push(v);
+    else if (arr[n - 1] !== v) { var i = upperNum(arr, v); if (arr[i - 1] !== v) arr.splice(i, 0, v); }
+  }
+  /** sorted insert that keeps duplicates */
+  function insertNum(arr, v) {
+    var n = arr.length;
+    if (!n || arr[n - 1] <= v) arr.push(v); else arr.splice(upperNum(arr, v), 0, v);
+  }
+  /** order in the file, for lines with equal t (not enumerable: invisible to JSON and deepEqual) */
+  function setSeq(o, n) { Object.defineProperty(o, '_seq', { value: n, writable: true }); }
+
+  function LogModel() { this.version = 0; this.reset(); }
+
+  LogModel.prototype.reset = function () {
+    this.meta = null;
+    this.races = DEFAULT_RACES.map(function (r) { return { race: r, controller: null }; });
+    this._raceSeen = {};           // races referenced by lines
+    this.ticks = {};               // race -> [tick] sorted by t
+    this.transitions = {};         // race -> [transition]
+    this.decisions = {};           // race -> [decision]
+    this.segments = {};            // race -> [{state, t0, t1}] state bands for the timeline
+    this.decisionsXY = [];         // decisions with x,y (all races), sorted by t
+    this.snapshots = [];           // [{t, raw}] parsed lazily
+    this.tickTimes = [];           // sorted distinct tick times (any race), for stepping
+    this.sensorKeys = []; this._sensorSet = {};
+    this.seenStates = []; this._stateSet = {};
+    this.seenEdges = []; this._edgeSet = {};
+    this.end = null;
+    this.firstT = null; this.lastT = null;
+    this.lines = 0; this.malformed = 0; this.unknown = 0; this.unknownTypes = {};
+    this.matchNo = 1;              // 2, 3, ... after further meta lines (new match in the same file)
+    this.raceStates = {};          // race -> {stateId: true} states seen for that race
+    this.assaultStarts = {};       // race -> sorted times of transitions into ASSAULT
+    this.firstMil = {};            // race -> t of the first tick with s.milBuilt > 0
+    this.hasIds = false;           // snapshots carry stable ids (u[4], b[5])
+    this._seq = 0;
+    this._rest = '';
+    this._cache = new Map();
+    this._ext = null;
+    this._fsmMemo = null;
+    this._kindMemo = {};
+    this._podMemo = null;
+    this.version++;
+  };
+
+  /** Feed a chunk of log text. Complete lines are indexed; an unterminated tail is kept. */
+  LogModel.prototype.append = function (text) {
+    var s = this._rest ? this._rest + text : text;
+    var start = 0, n = 0;
+    for (;;) {
+      var i = s.indexOf('\n', start);
+      if (i < 0) break;
+      this._line(s.slice(start, i));
+      start = i + 1; n++;
+    }
+    this._rest = start ? s.slice(start) : s;
+    if (n) this.version++;
+    return n;
+  };
+
+  /** End of input: a final line without "\n" is parsed too (finished files). */
+  LogModel.prototype.finish = function () {
+    var r = this._rest; this._rest = '';
+    if (r && r.trim()) { this._line(r); this.version++; }
+  };
+
+  LogModel.prototype.pending = function () { return this._rest.length; };
+
+  LogModel.prototype._line = function (raw) {
+    if (raw.charCodeAt(raw.length - 1) === 13) raw = raw.slice(0, -1);
+    if (!raw.length || (raw.length < 256 && !raw.trim())) return;
+    this.lines++;
+    var o;
+    try { o = JSON.parse(raw); } catch (e) { this.malformed++; return; }
+    if (!isObj(o) || typeof o.type !== 'string') { this.malformed++; return; }
+    var type = o.type;
+    if (type === 'meta') {
+      if (this.meta || this.firstT !== null) {
+        // A further meta line: a new match started in the same file. Show only the newest match.
+        var no = this.matchNo, rest = this._rest;
+        this.reset();
+        this.matchNo = no + 1; this.lines = 1; this._rest = rest;
+      }
+      this._meta(o); return;
+    }
+    if (type !== 'tick' && type !== 'transition' && type !== 'decision' && type !== 'snapshot' && type !== 'end') {
+      this.unknown++; this.unknownTypes[type] = (this.unknownTypes[type] || 0) + 1;
+      return;
+    }
+    if (!isNum(o.t)) { this.malformed++; return; }
+    if (type !== 'snapshot' && type !== 'end' && typeof o.race !== 'string') { this.malformed++; return; }
+    if (this.firstT === null || o.t < this.firstT) this.firstT = o.t;
+    if (this.lastT === null || o.t > this.lastT) this.lastT = o.t;
+    if (type === 'tick') this._tick(o);
+    else if (type === 'transition') this._transition(o);
+    else if (type === 'decision') this._decision(o);
+    else if (type === 'snapshot') this._snapshot(o, raw);
+    else this.end = o;
+  };
+
+  LogModel.prototype._meta = function (o) {
+    this.meta = o;
+    this._fsmMemo = null;
+    if (Array.isArray(o.races)) {
+      var list = [];
+      o.races.forEach(function (r) {
+        if (isObj(r) && typeof r.race === 'string') {
+          var pod = Array.isArray(r.pod) && isNum(r.pod[0]) && isNum(r.pod[1]) ? [r.pod[0], r.pod[1]] : null;
+          list.push({ race: r.race, controller: typeof r.controller === 'string' ? r.controller : null,
+                      tier: typeof r.tier === 'string' ? r.tier : null, script: typeof r.script === 'string' ? r.script : null,
+                      pod: pod });
+        }
+      });
+      if (list.length) this.races = list;
+    }
+    for (var name in this._raceSeen) this._ensureRace(name);
+  };
+
+  LogModel.prototype._ensureRace = function (name) {
+    this._raceSeen[name] = true;
+    for (var i = 0; i < this.races.length; i++) if (this.races[i].race === name) return;
+    this.races.push({ race: name, controller: null });
+  };
+
+  LogModel.prototype._state = function (id) {
+    if (typeof id === 'string' && !this._stateSet[id]) { this._stateSet[id] = true; this.seenStates.push(id); }
+  };
+
+  LogModel.prototype._seg = function (race, t, state, since) {
+    var segs = this.segments[race] || (this.segments[race] = []);
+    var last = segs[segs.length - 1];
+    if (!last) { segs.push({ state: state, t0: isNum(since) && since < t ? since : t, t1: t }); return; }
+    if (t < last.t1) return;              // out of order: bands are best effort
+    if (last.state !== state) { last.t1 = t; segs.push({ state: state, t0: t, t1: t }); }
+    else last.t1 = t;
+  };
+
+  LogModel.prototype._tick = function (o) {
+    if (!isObj(o.s)) o.s = {};
+    if (!isObj(o.f)) o.f = {};
+    if (typeof o.state !== 'string') o.state = null;
+    setSeq(o, ++this._seq);
+    this._ensureRace(o.race);
+    pushSorted(this.ticks[o.race] || (this.ticks[o.race] = []), o);
+    pushSortedNum(this.tickTimes, o.t);
+    for (var k in o.s) if (!this._sensorSet[k]) { this._sensorSet[k] = true; this.sensorKeys.push(k); }
+    if (o.state) { this._state(o.state); this._raceState(o.race, o.state); this._seg(o.race, o.t, o.state, o.since); }
+    var mb = o.s.milBuilt;
+    if (isNum(mb) && mb > 0 && !(this.firstMil[o.race] <= o.t)) this.firstMil[o.race] = o.t;
+  };
+
+  LogModel.prototype._raceState = function (race, id) {
+    if (typeof id === 'string') (this.raceStates[race] || (this.raceStates[race] = {}))[id] = true;
+  };
+
+  LogModel.prototype._transition = function (o) {
+    setSeq(o, ++this._seq);
+    this._ensureRace(o.race);
+    pushSorted(this.transitions[o.race] || (this.transitions[o.race] = []), o);
+    this._state(o.from); this._state(o.to);
+    this._raceState(o.race, o.from); this._raceState(o.race, o.to);
+    if (o.to === 'ASSAULT') insertNum(this.assaultStarts[o.race] || (this.assaultStarts[o.race] = []), o.t);
+    var key = o.from + '\u0000' + o.to;
+    if (typeof o.from === 'string' && typeof o.to === 'string' && !this._edgeSet[key]) {
+      this._edgeSet[key] = true; this.seenEdges.push({ from: o.from, to: o.to });
+    }
+    if (typeof o.to === 'string') {
+      var segs = this.segments[o.race];
+      if (!segs || !segs.length) {
+        if (typeof o.from === 'string') this._seg(o.race, o.t, o.from);
+      }
+      this._seg(o.race, o.t, o.to);
+    }
+  };
+
+  LogModel.prototype._decision = function (o) {
+    this._ensureRace(o.race);
+    pushSorted(this.decisions[o.race] || (this.decisions[o.race] = []), o);
+    if (isNum(o.x) && isNum(o.y)) pushSorted(this.decisionsXY, o);
+  };
+
+  LogModel.prototype._snapshot = function (o, raw) {
+    var snap = normSnap(o);
+    var e = this._ext || (this._ext = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity });
+    extend(e, snap.u); extend(e, snap.b);
+    var entry = { t: o.t, raw: raw };
+    pushSorted(this.snapshots, entry);
+    this._cachePut(entry, snap);
+    if (!this.hasIds && ((snap.u.length && isInt(snap.u[0][4])) || (snap.b.length && isInt(snap.b[0][5])))) this.hasIds = true;
+  };
+
+  function normSnap(o) {
+    return { t: o.t, u: Array.isArray(o.u) ? o.u.filter(validItem) : [], b: Array.isArray(o.b) ? o.b.filter(validItem) : [] };
+  }
+  function validItem(it) { return Array.isArray(it) && it.length >= 4 && isNum(it[0]) && isNum(it[2]) && isNum(it[3]); }
+  function extend(e, arr) {
+    for (var i = 0; i < arr.length; i++) {
+      var x = arr[i][2], y = arr[i][3];
+      if (x < e.minX) e.minX = x; if (x > e.maxX) e.maxX = x;
+      if (y < e.minY) e.minY = y; if (y > e.maxY) e.maxY = y;
+    }
+  }
+
+  LogModel.prototype._cachePut = function (entry, snap) {
+    var c = this._cache;
+    c.delete(entry); c.set(entry, snap);
+    if (c.size > SNAP_CACHE) c.delete(c.keys().next().value);
+  };
+
+  // ---------------------------------------------------------------- queries
+  LogModel.prototype.timeRange = function () {
+    var t0 = this.firstT === null ? 0 : Math.min(0, this.firstT);
+    var t1 = Math.max(this.lastT === null ? 0 : this.lastT, this.end && isNum(this.end.t) ? this.end.t : 0);
+    return { t0: t0, t1: t1 };
+  };
+
+  LogModel.prototype.raceName = function (i) {
+    return this.races[i] ? this.races[i].race : (DEFAULT_RACES[i] || ('#' + i));
+  };
+  LogModel.prototype.raceInfo = function (name) {
+    for (var i = 0; i < this.races.length; i++) if (this.races[i].race === name) return this.races[i];
+    return null;
+  };
+  /** AI race names in meta order: controller AI, plus any non-PLAYER race that has ticks. */
+  LogModel.prototype.aiRaces = function () {
+    var self = this;
+    return this.races.filter(function (r) {
+      return r.controller === 'AI' || (r.controller !== 'PLAYER' && self.ticks[r.race] && self.ticks[r.race].length);
+    }).map(function (r) { return r.race; });
+  };
+
+  LogModel.prototype.world = function () {
+    var w = this.meta && this.meta.world;
+    if (isObj(w) && isNum(w.minX) && isNum(w.minY) && isNum(w.maxX) && isNum(w.maxY) && w.maxX > w.minX && w.maxY > w.minY)
+      return { minX: w.minX, minY: w.minY, maxX: w.maxX, maxY: w.maxY, fromMeta: true };
+    var e = this._ext;
+    if (e && e.maxX > e.minX && e.maxY > e.minY) {
+      var px = (e.maxX - e.minX) * 0.05 + 20, py = (e.maxY - e.minY) * 0.05 + 20;
+      return { minX: e.minX - px, minY: e.minY - py, maxX: e.maxX + px, maxY: e.maxY + py, fromMeta: false };
+    }
+    return { minX: DEFAULT_WORLD.minX, minY: DEFAULT_WORLD.minY, maxX: DEFAULT_WORLD.maxX, maxY: DEFAULT_WORLD.maxY, fromMeta: false };
+  };
+
+  /** The state machine: meta.fsm, plus states/transitions seen in the log but missing from it (extra: true). */
+  LogModel.prototype.fsm = function () {
+    var memo = this._fsmMemo;
+    if (memo && memo.nS === this.seenStates.length && memo.nE === this.seenEdges.length) return memo.fsm;
+    var mf = this.meta && isObj(this.meta.fsm) ? this.meta.fsm : null;
+    var states = [], idx = {}, transitions = [], ekeys = {};
+    (mf && Array.isArray(mf.states) ? mf.states : []).forEach(function (s) {
+      if (isObj(s) && typeof s.id === 'string' && !(s.id in idx)) {
+        idx[s.id] = states.length;
+        states.push({ id: s.id, label: typeof s.label === 'string' && s.label ? s.label : s.id,
+                      goal: typeof s.goal === 'string' ? s.goal : '', extra: false });
+      }
+    });
+    this.seenStates.forEach(function (id) {
+      if (!(id in idx)) { idx[id] = states.length; states.push({ id: id, label: id, goal: '(not in meta.fsm)', extra: true }); }
+    });
+    (mf && Array.isArray(mf.transitions) ? mf.transitions : []).forEach(function (tr) {
+      if (isObj(tr) && (tr.from in idx) && (tr.to in idx)) {
+        ekeys[tr.from + '\u0000' + tr.to] = true;
+        transitions.push({ from: tr.from, to: tr.to, label: typeof tr.label === 'string' ? tr.label : '',
+                           when: typeof tr.when === 'string' ? tr.when : '', extra: false });
+      }
+    });
+    this.seenEdges.forEach(function (e) {
+      if (!ekeys[e.from + '\u0000' + e.to] && (e.from in idx) && (e.to in idx)) {
+        ekeys[e.from + '\u0000' + e.to] = true;
+        transitions.push({ from: e.from, to: e.to, label: '', when: '(seen in the log, not in meta.fsm)', extra: true });
+      }
+    });
+    var fsm = { states: states, transitions: transitions, index: idx,
+                sig: states.map(function (s) { return s.id + ':' + s.label; }).join(',') + '|' +
+                     transitions.map(function (t) { return t.from + '>' + t.to + ':' + t.label; }).join(',') };
+    this._fsmMemo = { nS: this.seenStates.length, nE: this.seenEdges.length, fsm: fsm };
+    return fsm;
+  };
+
+  LogModel.prototype.tickIndexAt = function (race, t) { return upper(this.ticks[race] || [], t) - 1; };
+  LogModel.prototype.tickAt = function (race, t) {
+    var a = this.ticks[race]; if (!a) return null;
+    var i = upper(a, t) - 1; return i >= 0 ? a[i] : null;
+  };
+  LogModel.prototype.transitionAt = function (race, t) {
+    var a = this.transitions[race]; if (!a) return null;
+    var i = upper(a, t) - 1; return i >= 0 ? a[i] : null;
+  };
+  /** State of an AI at game time t, from the newest tick or transition at or before t. */
+  LogModel.prototype.stateAt = function (race, t) {
+    var tick = this.tickAt(race, t), tr = this.transitionAt(race, t);
+    // equal t: file order decides
+    if (tr && typeof tr.to === 'string' && (!tick || !tick.state || tr.t > tick.t || (tr.t === tick.t && tr._seq > tick._seq)))
+      return { state: tr.to, since: tr.t, tick: tick, transition: tr };
+    if (tick && tick.state)
+      return { state: tick.state, since: isNum(tick.since) ? tick.since : null, tick: tick, transition: tr };
+    return null;
+  };
+  /** Number of decisions of a race with t <= time (they are decisions[race][0 .. n-1]). */
+  LogModel.prototype.decisionCountAt = function (race, t) { return upper(this.decisions[race] || [], t); };
+  LogModel.prototype.decisionsXYIn = function (t0, t1) {
+    return this.decisionsXY.slice(lower(this.decisionsXY, t0), upper(this.decisionsXY, t1));
+  };
+  LogModel.prototype.snapshotIndexAt = function (t) { return upper(this.snapshots, t) - 1; };
+  /** Snapshot number i (0-based), parsed (cached). */
+  LogModel.prototype.snapshotByIndex = function (i) {
+    var e = this.snapshots[i];
+    if (!e) return null;
+    var snap = this._cache.get(e);
+    if (!snap) {
+      try { snap = normSnap(JSON.parse(e.raw)); } catch (err) { snap = { t: e.t, u: [], b: [] }; }
+    }
+    this._cachePut(e, snap);
+    return snap;
+  };
+  /** Latest snapshot with t <= time, as {t, u, b}, or null. */
+  LogModel.prototype.snapshotAt = function (t) {
+    var i = this.snapshotIndexAt(t);
+    return i < 0 ? null : this.snapshotByIndex(i);
+  };
+
+  function unitIndex(snap) {
+    if (snap._uid) return snap._uid;
+    var m = new Map();
+    for (var i = 0; i < snap.u.length; i++) { var id = snap.u[i][4]; if (isInt(id)) m.set(id, snap.u[i]); }
+    Object.defineProperty(snap, '_uid', { value: m });
+    return m;
+  }
+  /**
+   * The map at time t. Without ids (or outside two snapshots) this is snapshotAt(t). With ids,
+   * each machine of the snapshot before t is moved linearly towards its position in the next
+   * snapshot (same id and race). A machine missing from the next snapshot stays where it was
+   * last seen; one that only appears in the next snapshot is not shown until that snapshot.
+   * Returns {t, u, b, base, next, interp}; base/next are the two snapshot times.
+   */
+  LogModel.prototype.interpAt = function (t) {
+    var i = this.snapshotIndexAt(t);
+    if (i < 0) return null;
+    var A = this.snapshotByIndex(i);
+    if (!this.hasIds || i + 1 >= this.snapshots.length || !(t > A.t)) return A;
+    var B = this.snapshotByIndex(i + 1);
+    var span = B.t - A.t;
+    if (!(span > 0) || span > MAX_INTERP_GAP) return A;
+    var f = Math.min(1, (t - A.t) / span), next = unitIndex(B), u = new Array(A.u.length);
+    for (var k = 0; k < A.u.length; k++) {
+      var a = A.u[k], id = a[4], b = isInt(id) ? next.get(id) : undefined;
+      u[k] = b !== undefined && b[0] === a[0] ? [a[0], a[1], a[2] + (b[2] - a[2]) * f, a[3] + (b[3] - a[3]) * f, id] : a;
+    }
+    return { t: t, u: u, b: A.b, base: A.t, next: B.t, interp: true };
+  };
+  /**
+   * Paths of machines whose kind is in `kinds` ({A: true, ...}) over [t - secs, t], for machines
+   * present in the snapshot at t. Needs ids. Returns [{id, race, kind, pts: [x0, y0, x1, y1, ...]}];
+   * the last point is the interpolated position at t.
+   */
+  LogModel.prototype.trailsAt = function (t, secs, kinds) {
+    var i1 = this.snapshotIndexAt(t);
+    if (i1 < 0 || !this.hasIds) return [];
+    var i0 = Math.min(i1, lower(this.snapshots, t - secs)), byId = new Map(), out = [], i, k, s, it, e;
+    for (i = i0; i <= i1; i++) {
+      s = this.snapshotByIndex(i);
+      for (k = 0; k < s.u.length; k++) {
+        it = s.u[k];
+        if (!kinds[it[1]] || !isInt(it[4])) continue;
+        e = byId.get(it[4]);
+        if (!e || e.race !== it[0]) { e = { id: it[4], race: it[0], kind: it[1], pts: [], last: -1 }; byId.set(it[4], e); }
+        e.pts.push(it[2], it[3]); e.last = i;
+      }
+    }
+    var cur = this.interpAt(t);
+    if (cur && cur.interp) {
+      for (k = 0; k < cur.u.length; k++) {
+        it = cur.u[k]; e = byId.get(it[4]);
+        if (e && e.last === i1 && e.race === it[0]) e.pts.push(it[2], it[3]);
+      }
+    }
+    byId.forEach(function (x) { if (x.last === i1 && x.pts.length >= 4) { delete x.last; out.push(x); } });
+    return out;
+  };
+
+  /** Start position of each race: meta.races[].pod, else its P construction in the first snapshot. */
+  LogModel.prototype.pods = function () {
+    var first = this.snapshots[0] || null;
+    if (this._podMemo && this._podMemo.meta === this.meta && this._podMemo.first === first && this._podMemo.n === this.races.length) return this._podMemo.list;
+    var snap = first ? this.snapshotByIndex(0) : null, list = [];
+    this.races.forEach(function (r, i) {
+      if (r.pod) { list.push({ race: r.race, index: i, x: r.pod[0], y: r.pod[1], from: 'meta' }); return; }
+      if (!snap) return;
+      for (var k = 0; k < snap.b.length; k++) {
+        var b = snap.b[k];
+        if (b[0] === i && b[1] === 'P') { list.push({ race: r.race, index: i, x: b[2], y: b[3], from: 'snapshot' }); return; }
+      }
+    });
+    this._podMemo = { meta: this.meta, first: first, n: this.races.length, list: list };
+    return list;
+  };
+
+  /** meta.params[tier of race][key], or undefined. */
+  LogModel.prototype.param = function (race, key) {
+    var info = this.raceInfo(race), P = this.meta && this.meta.params;
+    if (!info || !info.tier || !isObj(P) || !isObj(P[info.tier])) return undefined;
+    return P[info.tier][key];
+  };
+
+  /**
+   * meta.params as a table: {tiers: [...], used: {tier: true}, rows: [{key, values: [v per tier, undefined
+   * if missing], differs, odd: [bool per tier]}]}, keys sorted alphabetically. A row differs when its
+   * tiers disagree (a missing value counts as different); odd marks the cells to highlight.
+   */
+  LogModel.prototype.paramsTable = function () {
+    var P = this.meta && isObj(this.meta.params) ? this.meta.params : {};
+    var tiers = Object.keys(P).filter(function (k) { return isObj(P[k]); });
+    tiers.sort(function (a, b) {
+      var ia = TIER_ORDER.indexOf(a), ib = TIER_ORDER.indexOf(b);
+      return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+    });
+    var keySet = {};
+    tiers.forEach(function (t) { for (var k in P[t]) keySet[k] = true; });
+    var rows = Object.keys(keySet).sort().map(function (k) {
+      var values = tiers.map(function (t) { return Object.prototype.hasOwnProperty.call(P[t], k) ? P[t][k] : undefined; });
+      var ids = values.map(function (v) { return v === undefined ? '\u0000undef' : JSON.stringify(v); });
+      var count = {};
+      ids.forEach(function (id) { count[id] = (count[id] || 0) + 1; });
+      var distinct = Object.keys(count), differs = distinct.length > 1;
+      // odd[i]: tier i's value stands out: it differs from the single most common value, or every value
+      // is different (no single most common value) and so all are marked.
+      var best = 0, modes = [];
+      distinct.forEach(function (id) { if (count[id] > best) { best = count[id]; modes = [id]; } else if (count[id] === best) modes.push(id); });
+      var mode = best > 1 && modes.length === 1 ? modes[0] : null;
+      var odd = ids.map(function (id) { return differs && (mode === null || id !== mode); });
+      return { key: k, values: values, differs: differs, odd: odd };
+    });
+    var used = {};
+    this.races.forEach(function (r) { if (r.tier) used[r.tier] = true; });
+    return { tiers: tiers, used: used, rows: rows };
+  };
+
+  /** true when the AI runs the original scripted AI (no state machine). */
+  LogModel.prototype.isScripted = function (race) {
+    var seen = this.raceStates[race];
+    if (seen) {
+      var ids = Object.keys(seen);
+      if (ids.length) return ids.every(function (s) { return s === SCRIPTED; });
+    }
+    var info = this.raceInfo(race);
+    return !!(info && info.tier === SCRIPTED);
+  };
+  /**
+   * The state machine to draw, {states, transitions, sig}: fsm() without the ORIGINAL pseudo-state
+   * when no transition leads in or out of it. Look states up (labels, colours) in fsm(), not here.
+   */
+  LogModel.prototype.diagramFsm = function () {
+    var f = this.fsm();
+    if (!(SCRIPTED in f.index) || f.transitions.some(function (t) { return t.from === SCRIPTED || t.to === SCRIPTED; }))
+      return { states: f.states, transitions: f.transitions, sig: f.sig };
+    var states = f.states.filter(function (s) { return s.id !== SCRIPTED; });
+    return { states: states, transitions: f.transitions, sig: f.sig + '|-' + SCRIPTED };
+  };
+  /** Transitions out of a state, in meta.fsm table order (then ones only seen in the log). */
+  LogModel.prototype.outgoing = function (state) {
+    return this.fsm().transitions.filter(function (t) { return t.from === state; });
+  };
+
+  /** Decisions of one kind for a race, sorted by t (memoised). */
+  LogModel.prototype.decisionsOfKind = function (race, kind) {
+    var all = this.decisions[race] || NONE, key = race + '\u0000' + kind, m = this._kindMemo[key];
+    if (m && m.n === all.length && m.src === all) return m.list;
+    var list = all.filter(function (d) { return d.kind === kind; });
+    this._kindMemo[key] = { n: all.length, src: all, list: list };
+    return list;
+  };
+
+  /**
+   * Time of a race's last tick if it stopped ticking well before the log ends (it is then treated as
+   * eliminated from that tick on), else null. "Well before": more than max(30 s, 4 tick intervals).
+   */
+  LogModel.prototype.eliminatedAt = function (race) {
+    var a = this.ticks[race];
+    if (!a || !a.length) return null;
+    var last = a[a.length - 1].t;
+    var gap = a.length > 1 ? (last - a[0].t) / (a.length - 1) : 10;
+    var end = Math.max(this.lastT === null ? last : this.lastT, this.end && isNum(this.end.t) ? this.end.t : -Infinity);
+    return end - last > Math.max(30, 4 * gap) ? last : null;
+  };
+  LogModel.prototype.isEliminated = function (race, t) {
+    var e = this.eliminatedAt(race);
+    return e !== null && t > e;
+  };
+
+  /**
+   * One row of the match summary for an AI at time t. Sensor values are null when absent.
+   * firstMil: first tick with s.milBuilt > 0; firstAssault: first transition into ASSAULT;
+   * assaults: transitions into ASSAULT so far. Times are null until they happen.
+   */
+  LogModel.prototype.summaryAt = function (race, t) {
+    var info = this.raceInfo(race) || {}, tick = this.tickAt(race, t), st = this.stateAt(race, t);
+    var s = tick ? tick.s : {};
+    function v(k) { return isNum(s[k]) ? s[k] : null; }
+    var fm = this.firstMil[race], as = this.assaultStarts[race] || [];
+    return {
+      race: race, tier: info.tier || null, state: st ? st.state : null, scripted: this.isScripted(race),
+      eliminated: this.isEliminated(race, t),
+      score: v('score'), milBuilt: v('milBuilt'), kills: v('kills'), losses: v('losses'), army: v('army'), mines: v('mines'),
+      firstMil: isNum(fm) && fm <= t ? fm : null,
+      firstAssault: as.length && as[0] <= t ? as[0] : null,
+      assaults: upperNum(as, t)
+    };
+  };
+
+  /** Sensor keys in display order: SENSOR_ORDER first, then the rest alphabetically. */
+  function orderSensors(keys) {
+    var known = [], rest = [];
+    keys.forEach(function (k) { (SENSOR_ORDER.indexOf(k) >= 0 ? known : rest).push(k); });
+    known.sort(function (a, b) { return SENSOR_ORDER.indexOf(a) - SENSOR_ORDER.indexOf(b); });
+    rest.sort();
+    return known.concat(rest);
+  }
+  LogModel.prototype.nextTickTime = function (t) {
+    var i = upperNum(this.tickTimes, t + 1e-6); return i < this.tickTimes.length ? this.tickTimes[i] : null;
+  };
+  LogModel.prototype.prevTickTime = function (t) {
+    var i = upperNum(this.tickTimes, t - 1e-6) - 1;
+    while (i >= 0 && this.tickTimes[i] >= t - 1e-6) i--;
+    return i >= 0 ? this.tickTimes[i] : null;
+  };
+
+  LogModel.upper = upper;
+  LogModel.lower = lower;
+  LogModel.orderSensors = orderSensors;
+  LogModel.SENSOR_ORDER = SENSOR_ORDER;
+  return LogModel;
+})();
+if (typeof module !== 'undefined' && module.exports) module.exports = LogModel;
+</script>
+
+<script id="app">
+(function () {
+  'use strict';
+  // ==================================================================== setup
+  var $ = function (id) { return document.getElementById(id); };
+  var rootStyle = getComputedStyle(document.documentElement);
+  function cssv(name) { return rootStyle.getPropertyValue(name).trim(); }
+  var C = {
+    bg: cssv('--bg'), panel: cssv('--panel'), panel2: cssv('--panel-2'), line: cssv('--line'), line2: cssv('--line-2'),
+    text: cssv('--text'), muted: cssv('--muted'), faint: cssv('--faint'), accent: cssv('--accent'), ink: cssv('--ink'),
+    ok: cssv('--ok'), warn: cssv('--warn'), bad: cssv('--bad'),
+    mapBg: cssv('--map-bg'), mapWorld: cssv('--map-world'), mapGrid: cssv('--map-grid'), mapText: cssv('--map-text')
+  };
+  var RACE_COLOR = { RED: cssv('--race-red'), BLUE: cssv('--race-blue'), GREEN: cssv('--race-green'), YELLOW: cssv('--race-yellow') };
+  var STATE_COLORS = [0, 1, 2, 3, 4, 5, 6, 7].map(function (i) { return cssv('--st' + i); });
+  var KINDS = ['mine', 'construction', 'hold', 'gate', 'assault', 'defend', 'defcon', 'scout', 'production', 'recover'];
+  var KIND_COLOR = {};
+  KINDS.forEach(function (k) { KIND_COLOR[k] = cssv('--k-' + k); });
+  var UNIT_NAMES = { A: 'aggressor', D: 'administrator', C: 'constructor', R: 'resource carrier', L: 'geo locator', S: 'spy locator', T: 'technician', P: 'APC' };
+  var BUILD_NAMES = { P: 'pod', F: 'factory', M: 'mine', S: 'smelter', H: 'hardware lab', E: 'missile emplacement', G: 'garrison', B: 'beacon' };
+  var BUILD_SIZE = { P: 64, F: 46, M: 28, S: 38, H: 38, E: 24, G: 38, B: 22 };   // world units
+  var MILITARY = { A: true, D: true };
+  var FLASH = 8;          // game seconds a located decision stays marked on the map
+  var TRAIL_SECS = 60;    // game seconds of trail behind fighting machines
+  var FEED_MAX = 80;      // decisions rendered per AI feed
+  var SPEEDS = [1, 2, 4, 8, 16];
+  var FILE_MODE = location.protocol === 'file:';
+
+  function raceColor(name) { return RACE_COLOR[name] || C.muted; }
+  function kindColor(k) { return KIND_COLOR[k] || cssv('--k-other'); }
+  function stateColor(fsm, id) { var i = fsm.index[id]; return i === undefined ? C.faint : STATE_COLORS[i % STATE_COLORS.length]; }
+  function stateLabel(fsm, id) { var i = fsm.index[id]; return i === undefined ? String(id) : fsm.states[i].label; }
+  function fmtT(t) {
+    if (!isFinite(t)) return '--:--';
+    var neg = t < 0; t = Math.floor(Math.abs(t));
+    var m = Math.floor(t / 60), s = t % 60;
+    return (neg ? '-' : '') + (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s;
+  }
+  function fmtDur(d) { if (!isFinite(d) || d < 0) return ''; d = Math.floor(d); return d < 60 ? d + 's' : Math.floor(d / 60) + 'm' + (d % 60 < 10 ? '0' : '') + (d % 60) + 's'; }
+  function fmtNum(v) {
+    if (typeof v !== 'number') return String(v);
+    if (Number.isInteger(v)) return String(v);
+    return Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(1);
+  }
+  function fmtSize(n) { return n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(0) + ' KB' : (n / 1048576).toFixed(1) + ' MB'; }
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
+  var SVGNS = 'http://www.w3.org/2000/svg';
+  function sel(tag, attrs) { var e = document.createElementNS(SVGNS, tag); for (var k in attrs) e.setAttribute(k, attrs[k]); return e; }
+  function store(k, v) { try { if (v === undefined) return localStorage.getItem('aiviewer.' + k); localStorage.setItem('aiviewer.' + k, v); } catch (e) { return null; } }
+  function setText(node, s) { if (node.textContent !== s) node.textContent = s; }
+  function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+
+  var model = new LogModel();
+  var app = { cur: 0, playing: false, speed: 1, follow: false, mode: 'none', name: '', status: 'idle', statusText: '',
+              lastGrowth: 0, progress: null, note: '' };
+
+  // ==================================================================== loading
+  /** Turns byte chunks into complete-line text for the model; tracks bytes consumed. */
+  function LineFeeder() { this.pending = null; this.consumed = 0; this.dec = new TextDecoder('utf-8'); }
+  LineFeeder.prototype.push = function (chunk) {
+    var buf = chunk;
+    if (this.pending && this.pending.length) {
+      buf = new Uint8Array(this.pending.length + chunk.length);
+      buf.set(this.pending, 0); buf.set(chunk, this.pending.length);
+    }
+    var i = buf.lastIndexOf(10);
+    if (i < 0) { this.pending = buf; return 0; }
+    model.append(this.dec.decode(buf.subarray(0, i + 1)));
+    this.consumed += i + 1;
+    this.pending = buf.slice(i + 1);
+    return i + 1;
+  };
+  LineFeeder.prototype.flush = function () {
+    if (this.pending && this.pending.length) model.append(this.dec.decode(this.pending));
+    this.pending = null;
+    model.finish();
+  };
+
+  var poller = { gen: 0, timer: null, offset: 0, name: null, servedName: null, lastSize: null };
+  function stopPolling() { poller.gen++; clearTimeout(poller.timer); }
+  function nextFrame() { return new Promise(function (r) { setTimeout(r, 0); }); }
+
+  function resetModel() {
+    model.reset();
+    app.cur = 0; app.playing = false; app.lastGrowth = 0;
+    mapView.fitPending = true;
+    invalidate();
+  }
+
+  function setStatus(kind, text) { app.status = kind; app.statusText = text || ''; }
+
+  function startServer(name) {
+    stopPolling();
+    app.mode = 'server'; app.follow = true; app.note = '';
+    poller.name = name || null; poller.offset = 0; poller.servedName = null;
+    app.name = name || 'server default log';
+    resetModel();
+    setStatus('waiting', 'Connecting…');
+    poll(poller.gen);
+  }
+
+  function restartFromZero(why) {
+    resetModel();
+    poller.offset = 0; poller.servedName = null;
+    app.note = why || 'Log restarted (new match), reloaded';
+    app.follow = true;
+  }
+
+  async function poll(gen) {
+    if (gen !== poller.gen) return;
+    var delay;
+    try { delay = await fetchChunk(gen); }
+    catch (e) {
+      if (gen !== poller.gen) return;
+      setStatus('lost', 'Connection lost, retrying…');
+      delay = 2000;
+    }
+    if (gen !== poller.gen) return;
+    poller.timer = setTimeout(function () { poll(gen); }, delay);
+  }
+
+  function totalFromContentRange(h) {
+    var m = h && /\/(\d+)\s*$/.exec(h);
+    return m ? parseInt(m[1], 10) : null;
+  }
+  function discard(res) { try { if (res.body && res.body.cancel) res.body.cancel(); } catch (e) { /* ignore */ } }
+
+  /** One poll of /log with Range. Returns the delay until the next poll (ms). */
+  async function fetchChunk(gen) {
+    var url = '/log' + (poller.name ? '?name=' + encodeURIComponent(poller.name) : '');
+    var off = poller.offset;
+    // Ask for one byte before our offset: it must be the "\n" that ended the last line we
+    // read; otherwise the file was replaced and we start over.
+    var from = off > 0 ? off - 1 : 0;
+    var res = await fetch(url, { headers: { Range: 'bytes=' + from + '-' }, cache: 'no-store' });
+    if (gen !== poller.gen) { discard(res); return 1000; }
+    if (res.status === 404) {
+      discard(res);
+      if (off > 0 || model.lines) restartFromZero('Log file disappeared; waiting for it to come back');
+      setStatus('waiting', 'Waiting for log' + (poller.name ? ' ' + poller.name : '') + '…');
+      return 1000;
+    }
+    var served = res.headers.get('X-Log-Name');
+    if (served && poller.servedName && served !== poller.servedName) {
+      discard(res); restartFromZero('Newest log is now ' + served + ', switched'); return 0;
+    }
+    if (served) { poller.servedName = served; app.name = served; }
+    var total = totalFromContentRange(res.headers.get('Content-Range'));
+    if (res.status === 416) {
+      discard(res);
+      if (total !== null && total < off) { restartFromZero(); return 0; }
+      return idle();
+    }
+    if (res.status !== 200 && res.status !== 206) { discard(res); throw new Error('HTTP ' + res.status); }
+    if (res.status === 200) {
+      if (off > 0) { resetModel(); off = 0; poller.offset = 0; }   // server ignored Range: full file
+      from = 0;
+      total = parseInt(res.headers.get('Content-Length') || '', 10) || null;
+    }
+    if (total !== null && total < off) { discard(res); restartFromZero(); return 0; }
+    var skip = from < off;
+    var feeder = new LineFeeder();
+    var ok = true, firstLoad = off === 0;
+    var handle = function (chunk) {
+      if (skip) {
+        if (!chunk.length) return true;
+        if (chunk[0] !== 10) return false;
+        chunk = chunk.subarray(1); skip = false;
+      }
+      feeder.push(chunk);
+      if (firstLoad && total) app.progress = (off + feeder.consumed) / total;
+      return true;
+    };
+    if (res.body && res.body.getReader) {
+      var reader = res.body.getReader();
+      for (;;) {
+        var r = await reader.read();
+        if (gen !== poller.gen) { reader.cancel(); return 1000; }
+        if (r.done) break;
+        if (!handle(r.value)) { ok = false; reader.cancel(); break; }
+      }
+    } else {
+      ok = handle(new Uint8Array(await res.arrayBuffer()));
+    }
+    app.progress = null;
+    if (!ok) { restartFromZero(); return 0; }
+    poller.offset = off + feeder.consumed;
+    if (feeder.consumed > 0) { app.lastGrowth = performance.now(); setLiveStatus(); return model.end ? 3000 : 1000; }
+    return idle();
+  }
+
+  function idle() {
+    setLiveStatus();
+    return model.end ? 3000 : 1000;
+  }
+
+  function setLiveStatus() {
+    if (model.end) {
+      setStatus('ended', 'Match ended' + (typeof model.end.reason === 'string' ? ' (' + model.end.reason + ')' : '') + '; watching for a restart');
+    } else if (!model.lines) {
+      setStatus('waiting', 'Log is empty, waiting for data…');
+    } else {
+      var quiet = app.lastGrowth ? (performance.now() - app.lastGrowth) / 1000 : 0;
+      setStatus('live', quiet > 8 ? 'No new data for ' + Math.round(quiet) + ' s' : 'Following the log');
+    }
+  }
+
+  async function loadFile(file) {
+    stopPolling();
+    var gen = poller.gen;
+    app.mode = 'file'; app.follow = false; app.name = file.name; app.note = '';
+    resetModel();
+    setStatus('waiting', 'Loading ' + file.name + '…');
+    var feeder = new LineFeeder(), CH = 4 << 20;
+    try {
+      for (var pos = 0; pos < file.size; pos += CH) {
+        var buf = new Uint8Array(await file.slice(pos, pos + CH).arrayBuffer());
+        if (gen !== poller.gen) return;
+        feeder.push(buf);
+        app.progress = Math.min(1, (pos + CH) / file.size);
+        await nextFrame();
+      }
+      feeder.flush();
+    } catch (e) {
+      setStatus('lost', 'Could not read the file: ' + e.message);
+      app.progress = null;
+      return;
+    }
+    app.progress = null;
+    app.cur = model.timeRange().t0;
+    setStatus('replay', fmtSize(file.size) + (FILE_MODE ? '; live following needs serve.py' : ''));
+    invalidate();
+  }
+
+  async function refreshLogList() {
+    var s = $('logSel');
+    try {
+      var res = await fetch('/logs', { cache: 'no-store' });
+      if (!res.ok) throw new Error();
+      var list = await res.json();
+      if (!Array.isArray(list)) throw new Error();
+      list.sort(function (a, b) { return (b.mtime || 0) - (a.mtime || 0); });
+      var want = app.mode === 'server' ? (poller.name || '') : null;
+      var sig = JSON.stringify(list.map(function (f) { return [f.name, f.size]; })) + want;
+      if (s.dataset.sig === sig) return;
+      s.dataset.sig = sig;
+      s.textContent = '';
+      var o = el('option', '', 'Default log (newest or --log)'); o.value = ''; s.appendChild(o);
+      var now = Date.now() / 1000;
+      list.forEach(function (f) {
+        var age = now - (f.mtime || now);
+        var ago = age < 90 ? Math.round(age) + ' s' : age < 5400 ? Math.round(age / 60) + ' min' : age < 172800 ? Math.round(age / 3600) + ' h' : Math.round(age / 86400) + ' d';
+        var op = el('option', '', f.name + '  (' + fmtSize(f.size || 0) + ', ' + ago + ' ago)');
+        op.value = f.name; s.appendChild(op);
+      });
+      if (want === null) {
+        var fo = el('option', '', 'File: ' + app.name); fo.value = '\u0000file'; s.appendChild(fo); s.value = '\u0000file';
+      } else s.value = want;
+      s.hidden = false;
+    } catch (e) { s.hidden = true; }
+  }
+
+  // ==================================================================== time control
+  function isLive() { return app.mode === 'server' && !model.end && model.lines > 0; }
+  function setTimeUser(t) {
+    var r = model.timeRange();
+    app.follow = false;
+    app.cur = clamp(t, r.t0, r.t1);
+  }
+  function togglePlay() {
+    var r = model.timeRange();
+    if (app.follow) app.follow = false;
+    if (!app.playing && app.cur >= r.t1 - 1e-6 && !isLive()) app.cur = r.t0;
+    app.playing = !app.playing;
+  }
+
+  // ==================================================================== top bar
+  var speedBtns = [];
+  SPEEDS.forEach(function (s) {
+    var b = el('button', 'btn', s + 'x');
+    b.addEventListener('click', function () { app.speed = s; store('speed', String(s)); });
+    $('speeds').appendChild(b); speedBtns.push(b);
+  });
+  app.speed = SPEEDS.indexOf(+store('speed')) >= 0 ? +store('speed') : 1;
+  $('playBtn').addEventListener('click', togglePlay);
+  $('followBtn').addEventListener('click', function () {
+    if (app.mode !== 'server') return;
+    app.follow = !app.follow;
+    if (app.follow) app.playing = false;
+  });
+  $('openBtn').addEventListener('click', function () { $('fileInput').click(); });
+  $('fileInput').addEventListener('change', function (e) { var f = e.target.files[0]; if (f) loadFile(f); e.target.value = ''; });
+  $('logSel').addEventListener('change', function (e) {
+    var v = e.target.value;
+    if (v === '\u0000file') return;
+    startServer(v || null);
+    e.target.dataset.sig = '';
+    refreshLogList();
+  });
+
+  var lastTop = '';
+  function renderTop() {
+    var r = model.timeRange();
+    var badge = { live: 'LIVE', ended: 'ENDED', replay: 'REPLAY', waiting: 'WAITING', lost: 'OFFLINE', idle: 'IDLE' }[app.status] || app.status;
+    if (app.status === 'live') setLiveStatus();
+    var status = app.progress !== null ? 'Loading ' + Math.round(app.progress * 100) + '%' : app.statusText;
+    if (app.note && app.status !== 'waiting') status = app.note + ' · ' + status;
+    var bad = model.malformed ? model.malformed + ' bad line' + (model.malformed > 1 ? 's' : '') + ' skipped' : '';
+    var key = [badge, status, app.name, fmtT(app.cur), fmtT(r.t1), app.playing, app.speed, app.follow, app.mode, bad, model.unknown].join('|');
+    if (key === lastTop) return;
+    lastTop = key;
+    var b = $('badge'); setText(b, badge); b.className = 'badge ' + app.status;
+    setText($('statusText'), status); $('statusText').title = status;
+    setText($('logName'), app.name || 'no log'); $('logName').title = app.name;
+    setText($('clock'), fmtT(app.cur)); setText($('clockTotal'), '/ ' + fmtT(r.t1));
+    setText($('playBtn'), app.playing ? '❚❚' : '▶');
+    speedBtns.forEach(function (bt, i) { bt.setAttribute('aria-pressed', String(SPEEDS[i] === app.speed)); });
+    var fb = $('followBtn');
+    fb.setAttribute('aria-pressed', String(app.follow));
+    fb.disabled = app.mode !== 'server';
+    fb.title = app.mode === 'server' ? 'Jump to and stay at the newest data' : 'Live following needs the page to be served by serve.py';
+    var bd = $('bad');
+    bd.hidden = !bad && !model.unknown;
+    setText(bd, bad || (model.unknown + ' unknown lines'));
+    bd.title = model.malformed + ' malformed line(s) skipped; ' + model.unknown + ' line(s) of unknown type ignored' +
+      (model.unknown ? ' (' + Object.keys(model.unknownTypes).join(', ') + ')' : '') + '; ' + model.lines + ' lines read';
+  }
+
+  // ==================================================================== map
+  var mapCanvas = $('map'), mapCtx = mapCanvas.getContext('2d');
+  var mapView = { zoom: 1, cx: null, cy: null, yUp: store('yUp') !== '0', fitPending: true, focus: null, mouse: null,
+                  W: 0, H: 0, scale: 1, dirty: true, key: '', trails: store('trails') === '1' };
+  function mapFit(w) {
+    return Math.min(mapView.W / (w.maxX - w.minX), mapView.H / (w.maxY - w.minY)) * 0.94;
+  }
+  function w2s(x, y) {
+    return [mapView.W / 2 + (x - mapView.cx) * mapView.scale,
+            mapView.H / 2 + (mapView.yUp ? -1 : 1) * (y - mapView.cy) * mapView.scale];
+  }
+  function s2w(sx, sy) {
+    return [mapView.cx + (sx - mapView.W / 2) / mapView.scale,
+            mapView.cy + (mapView.yUp ? -1 : 1) * (sy - mapView.H / 2) / mapView.scale];
+  }
+  function resetMapView() { mapView.zoom = 1; mapView.fitPending = true; mapView.dirty = true; }
+  function sizeCanvas(cv, ctx) {
+    var r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+    var w = Math.max(1, Math.round(r.width * dpr)), h = Math.max(1, Math.round(r.height * dpr));
+    if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { W: r.width, H: r.height };
+  }
+
+  function drawMap(now) {
+    var sz = sizeCanvas(mapCanvas, mapCtx);
+    mapView.W = sz.W; mapView.H = sz.H;
+    var w = model.world();
+    if (mapView.fitPending || mapView.cx === null) {
+      mapView.cx = (w.minX + w.maxX) / 2; mapView.cy = (w.minY + w.maxY) / 2; mapView.fitPending = false;
+    }
+    mapView.scale = mapFit(w) * mapView.zoom;
+    var c = mapCtx, sc = mapView.scale;
+    c.fillStyle = C.mapBg; c.fillRect(0, 0, sz.W, sz.H);
+    // world bounds and grid
+    var p0 = w2s(w.minX, w.minY), p1 = w2s(w.maxX, w.maxY);
+    var rx = Math.min(p0[0], p1[0]), ry = Math.min(p0[1], p1[1]), rw = Math.abs(p1[0] - p0[0]), rh = Math.abs(p1[1] - p0[1]);
+    c.fillStyle = C.mapWorld; c.fillRect(rx, ry, rw, rh);
+    var step = [25, 50, 100, 200, 500, 1000, 2000, 5000].find(function (s) { return s * sc >= 46; }) || 10000;
+    c.strokeStyle = C.mapGrid; c.lineWidth = 1; c.beginPath();
+    for (var gx = Math.ceil(w.minX / step) * step; gx <= w.maxX; gx += step) { var a = w2s(gx, 0)[0]; c.moveTo(Math.round(a) + 0.5, ry); c.lineTo(Math.round(a) + 0.5, ry + rh); }
+    for (var gy = Math.ceil(w.minY / step) * step; gy <= w.maxY; gy += step) { var b = w2s(0, gy)[1]; c.moveTo(rx, Math.round(b) + 0.5); c.lineTo(rx + rw, Math.round(b) + 0.5); }
+    c.stroke();
+    c.strokeStyle = C.line2; c.strokeRect(rx + 0.5, ry + 0.5, rw - 1, rh - 1);
+
+    var snap = model.interpAt(app.cur);
+    var note = '';
+    if (!model.lines) note = FILE_MODE || app.mode !== 'server' ? 'Open a .jsonl log (button above) or drop it here' : '';
+    else if (!model.snapshots.length) note = 'No snapshots in this log';
+    else if (!snap) note = 'No snapshot yet at ' + fmtT(app.cur);
+    setText($('mapNote'), note);
+    var base = snap ? (snap.interp ? snap.base : snap.t) : 0;
+    setText($('snapInfo'), snap ? 'snapshot ' + fmtT(base) + (snap.interp ? '–' + fmtT(snap.next) + ' (interpolated)' : app.cur - snap.t > 15 ? ' (stale)' : '') +
+      ' · ' + snap.u.length + ' machines, ' + snap.b.length + ' constructions' : '');
+    c.textAlign = 'center'; c.textBaseline = 'middle';
+    var i, it, p, s, col;
+    // pod start positions, and HOME_RADIUS of AI races
+    var pods = model.pods();
+    for (i = 0; i < pods.length; i++) {
+      var pd = pods[i], pp = w2s(pd.x, pd.y), pcol = raceColor(pd.race), info = model.raceInfo(pd.race) || {};
+      var hr = info.controller === 'AI' ? model.param(pd.race, 'HOME_RADIUS') : undefined;
+      if (typeof hr === 'number' && hr > 0) {
+        c.globalAlpha = 0.28; c.strokeStyle = pcol; c.lineWidth = 1; c.setLineDash([4, 5]);
+        c.beginPath(); c.arc(pp[0], pp[1], hr * sc, 0, Math.PI * 2); c.stroke(); c.setLineDash([]);
+        c.globalAlpha = 1;
+      }
+      var pr = Math.max(13, 58 * sc);
+      c.strokeStyle = pcol; c.lineWidth = 2; c.globalAlpha = 0.85;
+      c.beginPath(); c.arc(pp[0], pp[1], pr, 0, Math.PI * 2); c.stroke(); c.globalAlpha = 1;
+      c.font = '700 11px system-ui, sans-serif'; c.fillStyle = pcol;
+      c.fillText(pd.race + (info.tier ? ' ' + info.tier : ''), pp[0], pp[1] - pr - 8);
+    }
+    // trails of fighting machines
+    var trailsOn = mapView.trails && model.hasIds;
+    if (snap && trailsOn) {
+      var trails = model.trailsAt(app.cur, TRAIL_SECS, MILITARY);
+      c.lineWidth = 1.3; c.lineJoin = 'round'; c.globalAlpha = 0.5;
+      for (i = 0; i < trails.length; i++) {
+        var tp = trails[i].pts;
+        c.strokeStyle = raceColor(model.raceName(trails[i].race));
+        c.beginPath();
+        for (var j = 0; j < tp.length; j += 2) { var q2 = w2s(tp[j], tp[j + 1]); if (j) c.lineTo(q2[0], q2[1]); else c.moveTo(q2[0], q2[1]); }
+        c.stroke();
+      }
+      c.globalAlpha = 1;
+    }
+    if (snap) {
+      for (i = 0; i < snap.b.length; i++) {
+        it = snap.b[i]; p = w2s(it[2], it[3]); col = raceColor(model.raceName(it[0]));
+        s = Math.max(5, (BUILD_SIZE[it[1]] || 30) * sc);
+        if (p[0] < -s || p[1] < -s || p[0] > sz.W + s || p[1] > sz.H + s) continue;
+        if (it[4] === 1 || it[4] === true) {
+          c.fillStyle = col; c.fillRect(p[0] - s / 2, p[1] - s / 2, s, s);
+          c.strokeStyle = C.ink; c.lineWidth = 1; c.strokeRect(p[0] - s / 2 + 0.5, p[1] - s / 2 + 0.5, s - 1, s - 1);
+        } else {
+          c.strokeStyle = col; c.lineWidth = 1.5; c.setLineDash([3, 2]);
+          c.strokeRect(p[0] - s / 2 + 0.75, p[1] - s / 2 + 0.75, s - 1.5, s - 1.5); c.setLineDash([]);
+        }
+        if (s >= 14) {
+          c.fillStyle = it[4] === 1 || it[4] === true ? C.ink : col;
+          c.font = '600 ' + Math.min(14, Math.round(s * 0.5)) + 'px system-ui, sans-serif';
+          c.fillText(String(it[1]), p[0], p[1] + 0.5);
+        }
+      }
+      var showLetters = 7 * sc >= 4.5;
+      for (i = 0; i < snap.u.length; i++) {
+        it = snap.u[i]; p = w2s(it[2], it[3]); col = raceColor(model.raceName(it[0]));
+        if (p[0] < -20 || p[1] < -20 || p[0] > sz.W + 20 || p[1] > sz.H + 20) continue;
+        c.fillStyle = col; c.strokeStyle = C.ink; c.lineWidth = 1;
+        c.beginPath();
+        if (MILITARY[it[1]]) {
+          s = Math.max(5, 17 * sc);
+          c.moveTo(p[0], p[1] - s * 0.6); c.lineTo(p[0] + s * 0.52, p[1] + s * 0.4); c.lineTo(p[0] - s * 0.52, p[1] + s * 0.4); c.closePath();
+        } else {
+          s = Math.max(2.4, 6.5 * sc);
+          c.arc(p[0], p[1], s, 0, Math.PI * 2);
+        }
+        c.fill(); c.stroke();
+        if (showLetters) {
+          c.fillStyle = C.mapText; c.font = '10px system-ui, sans-serif'; c.textAlign = 'left';
+          c.fillText(String(it[1]), p[0] + Math.max(s, 5) + 2, p[1]);
+          c.textAlign = 'center';
+        }
+      }
+    }
+    // decision markers: located decisions of the last FLASH game seconds
+    var marks = model.decisionsXYIn(app.cur - FLASH, app.cur);
+    for (var k = 0; k < marks.length; k++) {
+      var d = marks[k], age = clamp((app.cur - d.t) / FLASH, 0, 1), q = w2s(d.x, d.y);
+      col = raceColor(d.race);
+      c.globalAlpha = 1 - age;
+      c.strokeStyle = col; c.lineWidth = 2;
+      c.beginPath(); c.arc(q[0], q[1], 6 + 20 * age, 0, Math.PI * 2); c.stroke();
+      c.beginPath(); c.arc(q[0], q[1], 2.5, 0, Math.PI * 2); c.fillStyle = col; c.fill();
+      if (age < 0.7) {
+        c.font = '600 10px system-ui, sans-serif'; c.textAlign = 'left';
+        c.fillStyle = C.mapText; c.fillText(String(d.kind), q[0] + 10 + 20 * age, q[1] - 8);
+        c.textAlign = 'center';
+      }
+      c.globalAlpha = 1;
+    }
+    // focus pulse after clicking a decision
+    var f = mapView.focus;
+    if (f && now < f.until) {
+      var fq = w2s(f.x, f.y), ph = 1 - (f.until - now) / 1600;
+      c.strokeStyle = C.text; c.lineWidth = 1.5; c.globalAlpha = 1 - ph;
+      c.beginPath(); c.arc(fq[0], fq[1], 10 + 26 * ph, 0, Math.PI * 2); c.stroke();
+      c.beginPath(); c.moveTo(fq[0] - 14, fq[1]); c.lineTo(fq[0] + 14, fq[1]); c.moveTo(fq[0], fq[1] - 14); c.lineTo(fq[0], fq[1] + 14); c.stroke();
+      c.globalAlpha = 1;
+    } else mapView.focus = null;
+    setText($('axisHint'), (mapView.yUp ? '+y up' : '+y down') + ', +x right · grid ' + step);
+    renderReadout(snap);
+    return marks.length > 0;
+  }
+
+  function renderReadout(snap) {
+    var m = mapView.mouse, out = '';
+    if (m) {
+      var wp = s2w(m[0], m[1]);
+      out = 'x ' + Math.round(wp[0]) + ', y ' + Math.round(wp[1]);
+      if (snap) {
+        var best = null, bd = 10 * 10, i, it, p, dd;
+        for (i = 0; i < snap.u.length; i++) { it = snap.u[i]; p = w2s(it[2], it[3]); dd = (p[0] - m[0]) * (p[0] - m[0]) + (p[1] - m[1]) * (p[1] - m[1]); if (dd < bd) { bd = dd; best = [it, UNIT_NAMES[it[1]] || it[1], it[4]]; } }
+        for (i = 0; i < snap.b.length; i++) {
+          it = snap.b[i]; p = w2s(it[2], it[3]);
+          var half = Math.max(5, (BUILD_SIZE[it[1]] || 30) * mapView.scale) / 2;
+          if (!best && Math.abs(p[0] - m[0]) <= half && Math.abs(p[1] - m[1]) <= half)
+            best = [it, (BUILD_NAMES[it[1]] || it[1]) + (it[4] ? '' : ' (under construction)'), it[5]];
+        }
+        if (best) out = model.raceName(best[0][0]) + ' ' + best[1] + (typeof best[2] === 'number' ? ' #' + best[2] : '') +
+          ' at (' + Math.round(best[0][2]) + ', ' + Math.round(best[0][3]) + ')';
+      }
+    }
+    setText($('readout'), out);
+    $('readout').hidden = !out;
+  }
+
+  (function mapInput() {
+    var wrap = $('mapWrap'), drag = null;
+    wrap.addEventListener('wheel', function (e) {
+      e.preventDefault();
+      var r = wrap.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+      var before = s2w(mx, my);
+      mapView.zoom = clamp(mapView.zoom * Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0015)), 0.5, 60);
+      mapView.scale = mapFit(model.world()) * mapView.zoom;
+      var after = s2w(mx, my);
+      mapView.cx += before[0] - after[0]; mapView.cy += before[1] - after[1];
+      mapView.dirty = true;
+    }, { passive: false });
+    wrap.addEventListener('pointerdown', function (e) {
+      if (e.button !== 0) return;
+      drag = { x: e.clientX, y: e.clientY, cx: mapView.cx, cy: mapView.cy };
+      wrap.setPointerCapture(e.pointerId); wrap.classList.add('dragging');
+    });
+    wrap.addEventListener('pointermove', function (e) {
+      var r = wrap.getBoundingClientRect();
+      mapView.mouse = [e.clientX - r.left, e.clientY - r.top];
+      if (drag) {
+        mapView.cx = drag.cx - (e.clientX - drag.x) / mapView.scale;
+        mapView.cy = drag.cy + (mapView.yUp ? 1 : -1) * (e.clientY - drag.y) / mapView.scale;
+      }
+      mapView.dirty = true;
+    });
+    var end = function () { drag = null; wrap.classList.remove('dragging'); };
+    wrap.addEventListener('pointerup', end);
+    wrap.addEventListener('pointercancel', end);
+    wrap.addEventListener('pointerleave', function () { if (!drag) { mapView.mouse = null; mapView.dirty = true; } });
+    wrap.addEventListener('dblclick', resetMapView);
+    $('resetBtn').addEventListener('click', resetMapView);
+    $('flipBtn').addEventListener('click', function () {
+      mapView.yUp = !mapView.yUp; store('yUp', mapView.yUp ? '1' : '0'); mapView.dirty = true; renderFlip();
+    });
+  })();
+  function renderFlip() { setText($('flipBtn'), mapView.yUp ? '+y up' : '+y down'); }
+  renderFlip();
+  $('trailsBtn').addEventListener('click', function () {
+    mapView.trails = !mapView.trails; store('trails', mapView.trails ? '1' : '0'); mapView.dirty = true; renderTrailsBtn();
+  });
+  var trailsBtnKey = '';
+  function renderTrailsBtn() {
+    var key = mapView.trails + '|' + model.hasIds;
+    if (key === trailsBtnKey) return;
+    trailsBtnKey = key;
+    var b = $('trailsBtn');
+    b.setAttribute('aria-pressed', String(mapView.trails && model.hasIds));
+    b.disabled = !model.hasIds;
+    b.title = model.hasIds ? 'Trails of fighting machines (A, D) over the last ' + TRAIL_SECS + ' game seconds'
+      : 'Trails need machine ids in the snapshots (not in this log)';
+  }
+
+  function centreMap(x, y) {
+    mapView.cx = x; mapView.cy = y; mapView.zoom = Math.max(mapView.zoom, 3);
+    mapView.focus = { x: x, y: y, until: performance.now() + 1600 };
+    mapView.dirty = true;
+  }
+
+  var legendKey = '';
+  function renderLegend() {
+    var names = model.races.map(function (r) { return r.race + ':' + (r.controller || ''); }).join(',');
+    if (names === legendKey) return;
+    legendKey = names;
+    var L = $('legend'); L.textContent = '';
+    model.races.forEach(function (r) {
+      var it = el('span', 'it'), sw = el('span', 'sw'); sw.style.background = raceColor(r.race);
+      it.appendChild(sw); it.appendChild(document.createTextNode(r.race + (r.controller === 'PLAYER' ? ' (player)' : r.tier ? ' (' + r.tier + ')' : '')));
+      L.appendChild(it);
+    });
+    [['sw', 'construction'], ['sw hollow', 'under construction'], ['sw tri', 'military (A, D)'], ['sw dot', 'other machine'],
+     ['sw ring', 'decision (' + FLASH + ' s)'], ['sw ring', 'big ring: start pod; dashed: HOME_RADIUS']].forEach(function (x) {
+      var it = el('span', 'it'), sw = el('span', x[0]);
+      if (x[0] === 'sw' || x[0] === 'sw dot') sw.style.background = C.muted;
+      it.appendChild(sw); it.appendChild(document.createTextNode(x[1])); L.appendChild(it);
+    });
+    var det = el('details'), sum = el('summary', '', 'Kind letters (shown when zoomed in)');
+    det.appendChild(sum);
+    var kinds = el('div', 'kinds',
+      'Constructions: ' + Object.keys(BUILD_NAMES).map(function (k) { return k + ' ' + BUILD_NAMES[k]; }).join(', ') +
+      '. Machines: ' + Object.keys(UNIT_NAMES).map(function (k) { return k + ' ' + UNIT_NAMES[k]; }).join(', ') +
+      '. Wheel to zoom, drag to pan, double-click to reset.');
+    det.appendChild(kinds);
+    L.appendChild(det);
+  }
+
+  // ==================================================================== AI panels
+  var panels = { list: [], sig: '' };
+  var uid = 0;
+  var WAVE_KEYS = ['armyHome', 'armyOut', 'ready', 'waveTarget'];
+
+  function syncPanels() {
+    var races = model.aiRaces(), fsm = model.fsm(), dfsm = model.diagramFsm();
+    var sig = races.map(function (r) {
+      var i = model.raceInfo(r) || {};
+      return r + ':' + (i.tier || '') + ':' + (i.script || '') + ':' + (model.isScripted(r) ? 'S' : '');
+    }).join(',') + '#' + dfsm.sig + '#' + model.matchNo;
+    if (sig === panels.sig) return;
+    panels.sig = sig;
+    var root = $('aiPanels'); root.textContent = '';
+    panels.list = races.map(function (r) { var p = buildPanel(r, fsm, dfsm); root.appendChild(p.el); return p; });
+    if (!races.length) root.appendChild(el('div', 'empty', model.lines ? 'This log has no AI races yet.' : 'No AI races yet. Open a log, drop one on the page, or start serve.py.'));
+  }
+
+  function buildPanel(race, fsm, dfsm) {
+    var info = model.raceInfo(race) || {};
+    var p = { race: race, fsm: fsm, nodes: {}, edges: [], curState: undefined, lastTr: undefined, tickIdx: -2,
+              decN: -1, sensorSig: '', sensorKeys: [], cells: {}, hover: null, pinned: null, infoText: '', scripted: model.isScripted(race),
+              nextState: undefined, elim: undefined };
+    var root = el('section', 'panel ai');
+    var head = el('div', 'panel-head ai-head');
+    var chip = el('span', 'chip'); chip.style.background = raceColor(race);
+    head.appendChild(chip);
+    head.appendChild(el('span', 'name', race));
+    if (info.tier) head.appendChild(el('span', 'tier', info.tier));
+    var script = el('span', 'script', info.script || ''); script.title = info.script || ''; head.appendChild(script);
+    if (!info.script) head.appendChild(el('span', 'spacer'));
+    p.elimEl = el('span', 'elim', 'ELIMINATED'); p.elimEl.hidden = true; head.appendChild(p.elimEl);
+    p.badge = el('span', 'statebadge', '—'); head.appendChild(p.badge);
+    p.dur = el('span', 'dur', ''); p.dur.title = 'Time in the current state'; head.appendChild(p.dur);
+    root.appendChild(head);
+
+    if (p.scripted) {
+      var note = el('div', 'scripted');
+      note.appendChild(el('b', '', 'Scripted AI'));
+      note.appendChild(document.createTextNode(' (the original game’s AI): no state machine, so no diagram, transitions or decisions.'));
+      root.appendChild(note);
+      p.info = null; p.next = null; p.infoText = 'scripted';
+    } else {
+      p.svg = buildFsm(p, dfsm);
+      root.appendChild(p.svg);
+      p.info = el('div', 'fsm-info', ''); root.appendChild(p.info);
+      p.next = el('div', 'next'); root.appendChild(p.next);
+      p.next.addEventListener('mouseover', function (e) { peekEdge(p, e.target.closest ? e.target.closest('li[data-edge]') : null); });
+      p.next.addEventListener('mouseleave', function () { peekEdge(p, null); });
+    }
+    p.goal = el('div', 'goal', '—'); root.appendChild(p.goal);
+    p.wave = el('div', 'wave'); p.wave.hidden = true; root.appendChild(p.wave);
+    p.sensors = el('div', 'sensors'); root.appendChild(p.sensors);
+    p.flags = el('div', 'flags'); root.appendChild(p.flags);
+    var fh = el('div', 'feed-head'); fh.appendChild(el('span', '', 'Decisions')); p.decCount = el('span', '', ''); fh.appendChild(p.decCount);
+    root.appendChild(fh);
+    p.feed = el('ol', 'feed'); root.appendChild(p.feed);
+    p.feed.addEventListener('click', function (e) {
+      var li = e.target.closest('li.geo');
+      if (li) centreMap(+li.dataset.x, +li.dataset.y);
+    });
+    p.el = root;
+    return p;
+  }
+
+  function peekEdge(p, li) {
+    var idx = li ? +li.dataset.edge : -1;
+    p.edges.forEach(function (e, i) { e.g.classList.toggle('peek', i === idx); });
+  }
+
+  /** Fixed positions (viewBox units) for the standard five states; null if the ids do not fit. */
+  var FIXED = { BOOTSTRAP: [44, 100], BUILD_UP: [150, 100], ASSAULT: [300, 100], RECOVER: [225, 26], DEFEND: [225, 174] };
+  var FIXED_SPARE = [[44, 174], [326, 174], [44, 26], [326, 26]];
+  function fixedLayout(states) {
+    var ids = states.map(function (s) { return s.id; });
+    if (!Object.keys(FIXED).every(function (k) { return ids.indexOf(k) >= 0; })) return null;
+    var extra = ids.filter(function (k) { return !FIXED[k]; });
+    if (extra.length > FIXED_SPARE.length) return null;
+    var pos = {};
+    ids.forEach(function (k) { pos[k] = FIXED[k] || FIXED_SPARE[extra.indexOf(k)]; });
+    return pos;
+  }
+
+  /** Draws dfsm (model.diagramFsm()); labels and colours come from the full p.fsm. */
+  function buildFsm(p, dfsm) {
+    var fsm = p.fsm, W = 360, H = 200, id = ++uid;
+    var svg = sel('svg', { class: 'fsm', viewBox: '0 0 ' + W + ' ' + H, preserveAspectRatio: 'xMidYMid meet', role: 'img', 'aria-label': p.race + ' state machine' });
+    var defs = sel('defs', {});
+    ['ah', 'ahh'].forEach(function (k) {
+      var m = sel('marker', { id: k + id, viewBox: '0 0 10 10', refX: '9', refY: '5', markerWidth: '7', markerHeight: '7', orient: 'auto-start-reverse', markerUnits: 'userSpaceOnUse' });
+      m.appendChild(sel('path', { d: 'M0,1 L10,5 L0,9 z', class: k }));
+      defs.appendChild(m);
+    });
+    svg.appendChild(defs);
+    var n = dfsm.states.length, pos = {}, fixed = fixedLayout(dfsm.states);
+    var cx = W / 2, cy = H / 2 + 1, rx = W / 2 - 50, ry = H / 2 - 22;
+    dfsm.states.forEach(function (s, i) {
+      var x, y;
+      if (fixed) { x = fixed[s.id][0]; y = fixed[s.id][1]; }
+      else {
+        var a = -Math.PI / 2 + 2 * Math.PI * i / Math.max(1, n);
+        x = n === 1 ? cx : cx + rx * Math.cos(a); y = n === 1 ? cy : cy + ry * Math.sin(a);
+      }
+      var w = Math.max(54, Math.min(84, s.label.length * 6.3 + 16)), h = 22;
+      pos[s.id] = { x: x, y: y, w: w, h: h };
+    });
+    // one arrow per (from, to): several table rows with the same ends share it
+    var groups = [], gidx = {};
+    dfsm.transitions.forEach(function (tr) {
+      if (!pos[tr.from] || !pos[tr.to]) return;
+      var key = tr.from + '\u0000' + tr.to;
+      if (!(key in gidx)) { gidx[key] = groups.length; groups.push({ from: tr.from, to: tr.to, trs: [] }); }
+      groups[gidx[key]].trs.push(tr);
+    });
+    var gEdges = sel('g', {}), gNodes = sel('g', {});
+    svg.appendChild(gEdges); svg.appendChild(gNodes);
+    function inside(pt, b, pad) { return Math.abs(pt[0] - b.x) <= b.w / 2 + pad && Math.abs(pt[1] - b.y) <= b.h / 2 + pad; }
+    groups.forEach(function (gr) {
+      var A = pos[gr.from], B = pos[gr.to], d, lx, ly;
+      var labels = gr.trs.map(function (t) { return t.label; }).filter(function (s, i, a) { return s && a.indexOf(s) === i; });
+      var label = labels.join(' / ');
+      if (labels.length > 1 && label.length > 28) label = labels[0] + ' +' + (labels.length - 1);   // full text on hover / in the list
+      var nx = 0, ny = -1;
+      if (gr.from === gr.to) {
+        var top = A.y - A.h / 2;
+        d = 'M' + (A.x - 8) + ',' + top + ' C' + (A.x - 30) + ',' + (top - 30) + ' ' + (A.x + 30) + ',' + (top - 30) + ' ' + (A.x + 8) + ',' + top;
+        lx = A.x; ly = top - 28;
+      } else {
+        var paired = (gr.to + '\u0000' + gr.from) in gidx;
+        var dx = B.x - A.x, dy = B.y - A.y, len = Math.hypot(dx, dy) || 1;
+        nx = -dy / len; ny = dx / len;
+        // opposite-direction pairs bow apart (each to its own right); single arrows are near-straight
+        var bend = paired ? Math.min(20, 9 + len * 0.06) : fixed ? 0 : Math.min(18, 6 + len * 0.05);
+        var P0 = [A.x, A.y], P2 = [B.x, B.y], Q = [(A.x + B.x) / 2 + nx * bend * 2, (A.y + B.y) / 2 + ny * bend * 2];
+        var bz = function (t) { var u = 1 - t; return [u * u * P0[0] + 2 * u * t * Q[0] + t * t * P2[0], u * u * P0[1] + 2 * u * t * Q[1] + t * t * P2[1]]; };
+        var der = function (t) { return [2 * (1 - t) * (Q[0] - P0[0]) + 2 * t * (P2[0] - Q[0]), 2 * (1 - t) * (Q[1] - P0[1]) + 2 * t * (P2[1] - Q[1])]; };
+        var t0 = 0, t1 = 1;
+        while (t0 < 0.5 && inside(bz(t0), A, 2)) t0 += 0.01;
+        while (t1 > 0.5 && inside(bz(t1), B, 3)) t1 -= 0.01;
+        var S = bz(t0), E = bz(t1), D0 = der(t0), k = (t1 - t0) / 2;
+        var Q1 = [S[0] + D0[0] * k, S[1] + D0[1] * k];
+        d = 'M' + S[0].toFixed(1) + ',' + S[1].toFixed(1) + ' Q' + Q1[0].toFixed(1) + ',' + Q1[1].toFixed(1) + ' ' + E[0].toFixed(1) + ',' + E[1].toFixed(1);
+        var M = bz(0.5), off = paired ? 7 : 0;
+        lx = M[0] + nx * off; ly = M[1] + ny * off;
+      }
+      var tw = label.length * 4.4 + 6;   // rough text width at 8.5px
+      // keep the label off the state boxes: try spots further out along the arrow's normal
+      var hits = function (x, y) {
+        return dfsm.states.some(function (s) { var b = pos[s.id]; return Math.abs(x - b.x) < (b.w + tw) / 2 && Math.abs(y - b.y) < b.h / 2 + 5; });
+      };
+      var bx = lx, by = ly, found = false;
+      [0, 8, -8, 14, -14, 20, -20, 26, -26, 32, -32].some(function (o) {
+        var x = clamp(bx + nx * o, tw / 2 + 2, W - tw / 2 - 2), y = clamp(by + ny * o, 7, H - 7);
+        if (!hits(x, y)) { lx = x; ly = y; found = true; return true; }
+        return false;
+      });
+      if (!found) { lx = clamp(bx, tw / 2 + 2, W - tw / 2 - 2); ly = clamp(by, 7, H - 7); }
+      var extra = gr.trs.every(function (t) { return t.extra; });
+      var g = sel('g', { class: 'edge' + (extra ? ' extra' : '') });
+      var title = sel('title', {});
+      title.textContent = gr.from + ' → ' + gr.to + gr.trs.map(function (t) { return '\n' + (t.label || 'transition') + (t.when ? ': when ' + t.when : ''); }).join('');
+      g.appendChild(title);
+      g.appendChild(sel('path', { d: d, class: 'hit' }));
+      var line = sel('path', { d: d, class: 'line', 'marker-end': 'url(#ah' + id + ')' });
+      g.appendChild(line);
+      var lab = sel('text', { x: lx.toFixed(1), y: ly.toFixed(1) }); lab.textContent = label;
+      g.appendChild(lab);
+      gEdges.appendChild(g);
+      var e = { from: gr.from, to: gr.to, trs: gr.trs, g: g, line: line, lab: lab };
+      p.edges.push(e);
+      var text = function () {
+        return esc(stateLabel(fsm, gr.from)) + ' → ' + esc(stateLabel(fsm, gr.to)) + ': ' + gr.trs.map(function (t) {
+          return '<b>' + esc(t.label || 'transition') + '</b>' + (t.when ? ' when ' + esc(t.when) : '');
+        }).join('; ');
+      };
+      g.addEventListener('mouseenter', function () { p.hover = text(); p.infoText = ''; raiseLabel(e); });
+      g.addEventListener('mouseleave', function () { p.hover = null; p.infoText = ''; });
+      g.addEventListener('click', function () {
+        var was = p.pinned && p.pinned.e === e;
+        p.edges.forEach(function (o) { o.g.classList.remove('pinned'); });
+        p.pinned = was ? null : { e: e, html: text() };
+        if (!was) { g.classList.add('pinned'); raiseLabel(e); }
+        p.infoText = '';
+      });
+    });
+    // an arrow that shows its label is moved last among the arrows so its label is not covered by other arrows
+    function raiseLabel(e) { if (e.g.parentNode) e.g.parentNode.appendChild(e.g); }
+    p.raiseLabel = raiseLabel;
+    dfsm.states.forEach(function (s) {
+      var b = pos[s.id];
+      var g = sel('g', { class: 'node' + (s.extra ? ' extra' : '') });
+      var title = sel('title', {}); title.textContent = s.label + (s.goal ? ': ' + s.goal : '');
+      g.appendChild(title);
+      var rect = sel('rect', { x: (b.x - b.w / 2).toFixed(1), y: (b.y - b.h / 2).toFixed(1), width: b.w.toFixed(1), height: b.h, rx: 5 });
+      g.appendChild(rect);
+      var t = sel('text', { x: b.x.toFixed(1), y: b.y.toFixed(1) }); t.textContent = s.label;
+      g.appendChild(t);
+      rect.style.stroke = stateColor(fsm, s.id);
+      g.addEventListener('mouseenter', function () { p.hover = '<b>' + esc(s.label) + '</b>' + (s.goal ? ': ' + esc(s.goal) : ''); p.infoText = ''; });
+      g.addEventListener('mouseleave', function () { p.hover = null; p.infoText = ''; });
+      gNodes.appendChild(g);
+      p.nodes[s.id] = g;
+    });
+    if (!n) {
+      var t = sel('text', { x: W / 2, y: H / 2, fill: C.muted, 'text-anchor': 'middle', 'font-size': 11 });
+      t.textContent = 'No state machine in meta yet';
+      svg.appendChild(t);
+    }
+    p.markerId = id;
+    return svg;
+  }
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+
+  function updatePanel(p) {
+    var fsm = p.fsm, t = app.cur;
+    var st = model.stateAt(p.race, t);
+    var state = st ? st.state : null;
+    if (state !== p.curState) {
+      if (p.curState && p.nodes[p.curState]) p.nodes[p.curState].classList.remove('cur');
+      if (state && p.nodes[state]) p.nodes[state].classList.add('cur');
+      p.curState = state;
+      setText(p.badge, state ? stateLabel(fsm, state) : 'no data yet');
+      p.badge.style.background = state ? stateColor(fsm, state) : C.panel2;
+      p.badge.style.color = state ? C.ink : C.muted;
+      var goal = state && fsm.index[state] !== undefined ? fsm.states[fsm.index[state]].goal : '';
+      p.badge.title = goal ? 'State goal: ' + goal : '';
+    }
+    var elim = model.isEliminated(p.race, t);
+    if (elim !== p.elim) {
+      p.elim = elim; p.elimEl.hidden = !elim;
+      p.elimEl.title = elim ? 'No ticks after ' + fmtT(model.eliminatedAt(p.race)) + ': treated as eliminated' : '';
+    }
+    setText(p.dur, st && st.since !== null && !elim ? fmtDur(t - st.since) : '');
+    if (p.info) {
+      var tr = st ? st.transition : model.transitionAt(p.race, t);
+      if (tr !== p.lastTr) {
+        p.edges.forEach(function (e) {
+          var on = !!tr && e.from === tr.from && e.to === tr.to;
+          e.g.classList.toggle('last', on);
+          e.line.setAttribute('marker-end', 'url(#' + (on ? 'ahh' : 'ah') + p.markerId + ')');
+          if (on) p.raiseLabel(e);
+        });
+        p.lastTr = tr;
+      }
+      var html;
+      if (p.hover) html = p.hover;
+      else if (p.pinned) html = p.pinned.html;
+      else if (tr) html = '<b>' + fmtT(tr.t) + '</b> (' + fmtDur(t - tr.t) + ' ago) ' + esc(stateLabel(fsm, tr.from)) + ' → ' + esc(stateLabel(fsm, tr.to)) +
+        ': ' + esc(typeof tr.why === 'string' ? tr.why : '(no reason given)');
+      else html = st ? 'No state change yet. Hover a state or arrow for details.' : 'Waiting for the first tick.';
+      if (html !== p.infoText) {
+        p.info.innerHTML = html; p.infoText = html;
+        p.info.classList.toggle('hover', !!(p.hover || p.pinned));
+      }
+      if (state !== p.nextState) { p.nextState = state; renderNext(p, state); }
+    }
+    // tick-dependent parts
+    var ticks = model.ticks[p.race] || [];
+    var idx = model.tickIndexAt(p.race, t);
+    if (idx !== p.tickIdx) {
+      p.tickIdx = idx;
+      var tick = idx >= 0 ? ticks[idx] : null, prev = idx > 0 ? ticks[idx - 1] : null;
+      setText(p.goal, tick && typeof tick.goal === 'string' ? tick.goal : tick ? '(no goal)' : '—');
+      renderWave(p, tick);
+      renderSensors(p, tick, prev);
+      renderFlags(p, tick, prev);
+    }
+    var n = model.decisionCountAt(p.race, t);
+    if (n !== p.decN) { p.decN = n; renderFeed(p, n); }
+  }
+
+  /** "What would change this": the transitions out of the current state, in table order. */
+  function renderNext(p, state) {
+    var box = p.next, fsm = p.fsm;
+    box.textContent = '';
+    if (!state) { box.appendChild(el('div', 'none', 'Waiting for the first tick.')); return; }
+    box.appendChild(el('div', 'nh', 'Leaves ' + stateLabel(fsm, state) + ' when'));
+    var outs = model.outgoing(state);
+    if (!outs.length) { box.appendChild(el('div', 'none', 'No transitions out of this state in meta.fsm.')); return; }
+    var ul = el('ul');
+    outs.forEach(function (tr) {
+      var li = el('li');
+      var to = el('span', 'to', '→ ' + stateLabel(fsm, tr.to)); to.style.color = stateColor(fsm, tr.to);
+      li.appendChild(to);
+      li.appendChild(document.createTextNode(' '));
+      li.appendChild(el('span', 'lb', tr.label || '(no label)'));
+      if (tr.when) { li.appendChild(document.createTextNode(': ')); li.appendChild(el('span', 'wh', tr.when)); }
+      var ei = -1;
+      p.edges.forEach(function (e, i) { if (e.from === tr.from && e.to === tr.to) ei = i; });
+      if (ei >= 0) li.dataset.edge = String(ei);
+      li.title = (tr.label || 'transition') + ': ' + state + ' → ' + tr.to + (tr.when ? '\nwhen ' + tr.when : '');
+      ul.appendChild(li);
+    });
+    box.appendChild(ul);
+  }
+
+  /** Wave strip: ready vs waveTarget as a bar, and home / out counts, when the sensors exist. */
+  function renderWave(p, tick) {
+    var s = tick ? tick.s : {}, has = WAVE_KEYS.some(function (k) { return typeof s[k] === 'number'; });
+    p.wave.hidden = !has;
+    if (!has) return;
+    var num = function (k) { return typeof s[k] === 'number' && isFinite(s[k]) ? s[k] : null; };
+    var ready = num('ready'), target = num('waveTarget'), squads = num('readySquads'), home = num('armyHome'), out = num('armyOut');
+    var box = p.wave; box.textContent = '';
+    box.appendChild(el('span', 'wl', 'Wave'));
+    if (ready !== null || target !== null) {
+      if (target !== null && target > 0) {
+        var frac = clamp((ready || 0) / target, 0, 1);
+        var bar = el('span', 'bar' + (frac >= 1 ? ' full' : '')), fill = el('i');
+        fill.style.width = (frac * 100).toFixed(1) + '%'; bar.appendChild(fill);
+        bar.title = 'ready ' + fmtNum(ready || 0) + ' of waveTarget ' + fmtNum(target);
+        box.appendChild(bar);
+      }
+      var rt = el('span');
+      rt.appendChild(document.createTextNode('ready '));
+      rt.appendChild(el('b', '', ready === null ? '–' : fmtNum(ready)));
+      if (target !== null) { rt.appendChild(document.createTextNode('/')); rt.appendChild(el('b', '', fmtNum(target))); }
+      if (squads !== null) rt.appendChild(document.createTextNode(' (' + fmtNum(squads) + ' squad' + (squads === 1 ? '' : 's') + ')'));
+      box.appendChild(rt);
+    }
+    if (home !== null || out !== null) {
+      var ho = el('span');
+      ho.appendChild(document.createTextNode('home ')); ho.appendChild(el('b', '', home === null ? '–' : fmtNum(home)));
+      ho.appendChild(document.createTextNode(' · out ')); ho.appendChild(el('b', '', out === null ? '–' : fmtNum(out)));
+      box.appendChild(ho);
+    }
+  }
+
+  function renderSensors(p, tick, prev) {
+    var s = tick ? tick.s : {}, ps = prev ? prev.s : null;
+    var raw = Object.keys(s), sig = raw.join(',');
+    if (sig !== p.sensorSig) {
+      p.sensorSig = sig; p.sensors.textContent = ''; p.cells = {};
+      p.sensorKeys = LogModel.orderSensors(raw);
+      p.sensorKeys.forEach(function (k) {
+        var kv = el('div', 'kv'); kv.title = k;
+        var ke = el('span', 'k', k), ve = el('span', 'v', '');
+        kv.appendChild(ke); kv.appendChild(ve); p.sensors.appendChild(kv);
+        p.cells[k] = { kv: kv, v: ve };
+      });
+      if (!raw.length) p.sensors.appendChild(el('span', 'muted small', tick ? 'no sensors' : ''));
+    }
+    p.sensorKeys.forEach(function (k) {
+      var cell = p.cells[k], v = s[k], pv = ps ? ps[k] : undefined;
+      setText(cell.v, fmtNum(v));
+      var cls = 'kv';
+      if (ps && pv !== undefined && pv !== v) cls += typeof v === 'number' && typeof pv === 'number' ? (v > pv ? ' up' : ' down') : ' chg';
+      if (cell.kv.className !== cls) cell.kv.className = cls;
+      cell.kv.title = k + ' = ' + fmtNum(v) + (pv !== undefined && pv !== v ? ' (was ' + fmtNum(pv) + ' at the previous tick)' : '');
+    });
+  }
+
+  function renderFlags(p, tick, prev) {
+    p.flags.textContent = '';
+    if (!tick) return;
+    var f = tick.f, pf = prev ? prev.f : null;
+    Object.keys(f).forEach(function (k) {
+      var v = f[k], chip;
+      if (typeof v === 'boolean') { chip = el('span', 'fl' + (v ? ' on' : ''), k); chip.title = k + ' = ' + v; }
+      else { chip = el('span', 'fl str'); chip.appendChild(document.createTextNode(k + ' ')); chip.appendChild(el('b', '', String(v))); chip.title = k + ' = ' + v; }
+      if (pf && k in pf && pf[k] !== v) { chip.classList.add('chgd'); chip.title += ' (was ' + pf[k] + ')'; }
+      p.flags.appendChild(chip);
+    });
+  }
+
+  function renderFeed(p, n) {
+    var list = model.decisions[p.race] || [];
+    setText(p.decCount, n ? String(n) : '');
+    var frag = document.createDocumentFragment();
+    for (var i = n - 1; i >= Math.max(0, n - FEED_MAX); i--) {
+      var d = list[i], li = el('li');
+      li.appendChild(el('time', '', fmtT(d.t)));
+      var tag = el('span', 'tag', String(d.kind)); tag.style.background = kindColor(d.kind); li.appendChild(tag);
+      li.appendChild(el('span', 'txt', typeof d.text === 'string' ? d.text : ''));
+      if (typeof d.x === 'number' && typeof d.y === 'number' && isFinite(d.x) && isFinite(d.y)) {
+        li.className = 'geo'; li.dataset.x = d.x; li.dataset.y = d.y; li.title = 'Show (' + d.x + ', ' + d.y + ') on the map';
+      }
+      frag.appendChild(li);
+    }
+    if (n > FEED_MAX) frag.appendChild(el('li', 'more', (n - FEED_MAX) + ' older decisions not shown'));
+    if (!n) frag.appendChild(el('li', 'more', 'No decisions yet'));
+    p.feed.textContent = '';
+    p.feed.appendChild(frag);
+  }
+
+  // ==================================================================== timeline
+  var tlCanvas = $('tl'), tlCtx = tlCanvas.getContext('2d');
+  var tl = { W: 0, H: 0, G: 104, R: 12, layout: null, stat: document.createElement('canvas'), key: '', built: 0,
+             keys: (store('charts') || 'army,bmu,score').split(',').slice(0, 3), selects: [], optSig: '' };
+  while (tl.keys.length < 3) tl.keys.push('');
+  for (var si = 0; si < 3; si++) {
+    (function (i) {
+      var s = el('select'); s.title = 'Sensor to chart';
+      s.addEventListener('change', function () { tl.keys[i] = s.value; store('charts', tl.keys.join(',')); tl.key = ''; });
+      $('tlSelects').appendChild(s); tl.selects.push(s);
+    })(si);
+  }
+
+  function tlLayout(W, H, races) {
+    var axisH = 16, bandH = 13, gap = 3, top = axisH + 2;
+    var bands = races.map(function (r, i) { return { race: r, y: top + i * (bandH + gap), h: bandH }; });
+    var chartTop = top + races.length * (bandH + gap) + 6;
+    var chartH = Math.max(18, (H - chartTop - 6 - 2 * 6) / 3);
+    var charts = [0, 1, 2].map(function (i) { return { y: chartTop + i * (chartH + 6), h: chartH }; });
+    return { axisH: axisH, bands: bands, charts: charts, x0: tl.G, x1: W - tl.R };
+  }
+  function tToX(t, r) { var L = tl.layout; return L.x0 + (t - r.t0) / Math.max(1e-9, r.t1 - r.t0) * (L.x1 - L.x0); }
+  function xToT(x, r) { var L = tl.layout; return r.t0 + clamp((x - L.x0) / Math.max(1, L.x1 - L.x0), 0, 1) * (r.t1 - r.t0); }
+
+  function syncChartSelects() {
+    var keys = model.sensorKeys, sig = keys.join(',');
+    if (sig === tl.optSig) return;
+    tl.optSig = sig;
+    tl.selects.forEach(function (s, i) {
+      s.textContent = '';
+      var none = el('option', '', '(none)'); none.value = ''; s.appendChild(none);
+      keys.forEach(function (k) { var o = el('option', '', k); o.value = k; s.appendChild(o); });
+      if (tl.keys[i] && keys.indexOf(tl.keys[i]) < 0) { var o2 = el('option', '', tl.keys[i]); o2.value = tl.keys[i]; s.appendChild(o2); }
+      s.value = tl.keys[i] || '';
+    });
+  }
+
+  function buildTimelineStatic(r, races, fsm) {
+    var dpr = window.devicePixelRatio || 1, W = tl.W, H = tl.H, L = tl.layout;
+    var cv = tl.stat;
+    cv.width = Math.max(1, Math.round(W * dpr)); cv.height = Math.max(1, Math.round(H * dpr));
+    var c = cv.getContext('2d');
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c.fillStyle = C.panel; c.fillRect(0, 0, W, H);
+    c.font = '10px system-ui, sans-serif'; c.textBaseline = 'middle';
+    // axis
+    var span = Math.max(1, r.t1 - r.t0), pxPerS = (L.x1 - L.x0) / span;
+    var step = [5, 10, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200].find(function (s) { return s * pxPerS >= 64; }) || 14400;
+    c.fillStyle = C.faint; c.strokeStyle = C.line; c.textAlign = 'center';
+    c.beginPath();
+    for (var t = Math.ceil(r.t0 / step) * step; t <= r.t1 + 1e-6; t += step) {
+      var x = Math.round(tToX(t, r)) + 0.5;
+      c.moveTo(x, L.axisH - 3); c.lineTo(x, H);
+      c.fillText(fmtT(t), clamp(x, L.x0 + 14, L.x1 - 14), 8);
+    }
+    c.stroke();
+    // state bands
+    c.textAlign = 'left';
+    L.bands.forEach(function (b) {
+      c.fillStyle = raceColor(b.race); c.fillRect(8, b.y + 2, 9, b.h - 4);
+      c.fillStyle = C.muted; c.fillText(b.race, 22, b.y + b.h / 2);
+      c.fillStyle = C.panel2; c.fillRect(L.x0, b.y, L.x1 - L.x0, b.h);
+      (model.segments[b.race] || []).forEach(function (s) {
+        var xa = tToX(s.t0, r), xb = Math.max(xa + 1, tToX(s.t1, r));
+        c.fillStyle = stateColor(fsm, s.state); c.fillRect(xa, b.y, xb - xa, b.h);
+      });
+      c.fillStyle = C.text;
+      (model.transitions[b.race] || []).forEach(function (tr) {
+        var xt = Math.round(tToX(tr.t, r));
+        c.fillRect(xt, b.y - 2, 1, b.h + 4);
+      });
+      // assault decisions: small light triangles pointing down into the band
+      c.strokeStyle = C.ink; c.lineWidth = 1;
+      model.decisionsOfKind(b.race, 'assault').forEach(function (d) {
+        var xd = tToX(d.t, r);
+        c.fillStyle = C.text;
+        c.beginPath(); c.moveTo(xd - 4, b.y - 2); c.lineTo(xd + 4, b.y - 2); c.lineTo(xd, b.y + 5); c.closePath();
+        c.fill(); c.stroke();
+      });
+      var el0 = model.eliminatedAt(b.race);
+      if (el0 !== null) {
+        var xe = tToX(el0, r);
+        c.fillStyle = C.bad; c.fillRect(xe, b.y + b.h / 2 - 1, Math.max(0, L.x1 - xe), 2);
+      }
+    });
+    // charts
+    L.charts.forEach(function (ch, i) {
+      var key = tl.keys[i];
+      c.fillStyle = C.bg; c.fillRect(L.x0, ch.y, L.x1 - L.x0, ch.h);
+      if (!key) return;
+      var lo = Infinity, hi = -Infinity;
+      races.forEach(function (race) {
+        var a = model.ticks[race] || [];
+        for (var j = 0; j < a.length; j++) { var v = a[j].s[key]; if (typeof v === 'number' && isFinite(v)) { if (v < lo) lo = v; if (v > hi) hi = v; } }
+      });
+      if (lo === Infinity) { c.fillStyle = C.faint; c.fillText('no data for ' + key, L.x0 + 6, ch.y + ch.h / 2); return; }
+      lo = Math.min(0, lo); if (hi <= lo) hi = lo + 1;
+      var yOf = function (v) { return ch.y + ch.h - 2 - (v - lo) / (hi - lo) * (ch.h - 4); };
+      if (lo < 0) { c.fillStyle = C.line; c.fillRect(L.x0, Math.round(yOf(0)), L.x1 - L.x0, 1); }
+      races.forEach(function (race) {
+        var a = model.ticks[race] || [];
+        c.strokeStyle = raceColor(race); c.lineWidth = 1.3; c.beginPath();
+        var started = false, lastX = -1;
+        for (var j = 0; j < a.length; j++) {
+          var v = a[j].s[key];
+          if (typeof v !== 'number' || !isFinite(v)) { started = false; continue; }
+          var x = tToX(a[j].t, r), y = yOf(v);
+          if (started && x - lastX < 0.5 && j < a.length - 1) continue;
+          if (started) c.lineTo(x, y); else { c.moveTo(x, y); started = true; }
+          lastX = x;
+        }
+        c.stroke();
+      });
+      c.fillStyle = C.faint; c.textAlign = 'left';
+      c.fillText(fmtNum(hi), L.x0 + 4, ch.y + 7);
+      if (lo < 0) c.fillText(fmtNum(lo), L.x0 + 4, ch.y + ch.h - 6);
+    });
+  }
+
+  function drawTimeline(now) {
+    var sz = sizeCanvas(tlCanvas, tlCtx);
+    var races = model.aiRaces(), fsm = model.fsm(), r = model.timeRange();
+    var resized = sz.W !== tl.W || sz.H !== tl.H;
+    tl.W = sz.W; tl.H = sz.H;
+    var key = [model.version, sz.W, sz.H, tl.keys.join(','), races.join(','), fsm.sig].join('|');
+    if (key !== tl.key && (resized || app.progress === null || now - tl.built > 400 || !tl.layout)) {
+      tl.layout = tlLayout(sz.W, sz.H, races);
+      buildTimelineStatic(r, races, fsm);
+      tl.key = key; tl.built = now;
+      tl.layout.charts.forEach(function (ch, i) { tl.selects[i].style.top = (ch.y + Math.max(0, ch.h / 2 - 10)) + 'px'; });
+      tl.layout.range = r;
+    }
+    var c = tlCtx, L = tl.layout, rr = L.range;
+    c.drawImage(tl.stat, 0, 0, sz.W, sz.H);
+    if (rr.t1 > rr.t0 || model.lines) {
+      var x = Math.round(tToX(clamp(app.cur, rr.t0, rr.t1), rr)) + 0.5;
+      c.strokeStyle = C.text; c.lineWidth = 1;
+      c.beginPath(); c.moveTo(x, L.axisH); c.lineTo(x, sz.H); c.stroke();
+      c.fillStyle = C.text; c.beginPath(); c.moveTo(x - 5, L.axisH - 4); c.lineTo(x + 5, L.axisH - 4); c.lineTo(x, L.axisH + 2); c.closePath(); c.fill();
+    }
+  }
+
+  function renderStateLegend() {
+    var fsm = model.fsm(), box = $('stateLegend');
+    if (box.dataset.sig === fsm.sig) return;
+    box.dataset.sig = fsm.sig; box.textContent = '';
+    fsm.states.forEach(function (s) {
+      var it = el('span', 'it'), sw = el('span', 'sw'); sw.style.background = stateColor(fsm, s.id);
+      it.appendChild(sw); it.appendChild(document.createTextNode(s.label)); it.title = s.goal; box.appendChild(it);
+    });
+    if (!fsm.states.length) box.appendChild(el('span', 'muted', 'none yet'));
+  }
+
+  (function timelineInput() {
+    var dragging = false;
+    function tAt(e) { var b = tlCanvas.getBoundingClientRect(); return xToT(e.clientX - b.left, tl.layout.range); }
+    tlCanvas.addEventListener('pointerdown', function (e) {
+      if (!tl.layout || e.button !== 0) return;
+      dragging = true; tlCanvas.setPointerCapture(e.pointerId); setTimeUser(tAt(e));
+    });
+    tlCanvas.addEventListener('pointermove', function (e) {
+      if (!tl.layout) return;
+      if (dragging) setTimeUser(tAt(e));
+      var b = tlCanvas.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top, L = tl.layout, t = tAt(e);
+      var fsm = model.fsm(), out = fmtT(t);
+      if (x < L.x0) out = '';
+      var tip = '';
+      L.bands.forEach(function (bd) {
+        if (y >= bd.y - 3 && y <= bd.y + bd.h + 2) {
+          var st = model.stateAt(bd.race, t);
+          out += ' · ' + bd.race + ': ' + (model.isEliminated(bd.race, t) ? 'eliminated' : st ? stateLabel(fsm, st.state) : 'no data');
+          var near = null, nd = 5;
+          model.decisionsOfKind(bd.race, 'assault').forEach(function (d) { var dd = Math.abs(tToX(d.t, L.range) - x); if (dd <= nd) { nd = dd; near = d; } });
+          if (near) {
+            tip = fmtT(near.t) + ' ' + bd.race + ' assault: ' + (typeof near.text === 'string' ? near.text : '');
+            out += ' · assault ' + fmtT(near.t) + ': ' + (typeof near.text === 'string' ? near.text : '');
+          }
+        }
+      });
+      if (tlCanvas.title !== tip) tlCanvas.title = tip;
+      L.charts.forEach(function (ch, i) {
+        if (y >= ch.y && y <= ch.y + ch.h && tl.keys[i]) {
+          out += ' · ' + tl.keys[i] + ': ' + model.aiRaces().map(function (race) { var tk = model.tickAt(race, t); return race + ' ' + (tk && tk.s[tl.keys[i]] !== undefined ? fmtNum(tk.s[tl.keys[i]]) : '–'); }).join(', ');
+        }
+      });
+      setText($('tlHover'), x >= L.x0 ? out : '');
+    });
+    var end = function () { dragging = false; };
+    tlCanvas.addEventListener('pointerup', end);
+    tlCanvas.addEventListener('pointercancel', end);
+    tlCanvas.addEventListener('pointerleave', function () { setText($('tlHover'), ''); });
+  })();
+
+  // ==================================================================== summary and tuning drawers
+  var drawers = { summary: store('summary') === '1', tuning: store('tuning') === '1', summaryKey: '', tuningKey: '' };
+  function setDrawer(name, on) {
+    drawers[name] = on; store(name, on ? '1' : '0');
+    drawers[name + 'Key'] = '';
+    renderDrawers();
+  }
+  $('summaryBtn').addEventListener('click', function () { setDrawer('summary', !drawers.summary); });
+  $('tuningBtn').addEventListener('click', function () { setDrawer('tuning', !drawers.tuning); });
+  Array.prototype.forEach.call(document.querySelectorAll('#drawers .close'), function (b) {
+    b.addEventListener('click', function () { setDrawer(b.dataset.close, false); });
+  });
+  $('tuneFilter').addEventListener('input', function () { drawers.tuningKey = ''; renderDrawers(); });
+  $('tuneDiff').addEventListener('change', function () { drawers.tuningKey = ''; renderDrawers(); });
+
+  function renderDrawers() {
+    $('summaryPanel').hidden = !drawers.summary; $('summaryBtn').setAttribute('aria-pressed', String(drawers.summary));
+    $('tuningPanel').hidden = !drawers.tuning; $('tuningBtn').setAttribute('aria-pressed', String(drawers.tuning));
+    if (drawers.summary) renderSummary();
+    if (drawers.tuning) renderTuning();
+  }
+
+  var SUMMARY_COLS = [
+    ['AI', null], ['tier', null], ['state', null], ['score', 'score'], ['milBuilt', 'milBuilt'], ['kills', 'kills'], ['losses', 'losses'],
+    ['army', 'army'], ['mines', 'mines'], ['1st military', 'firstMil'], ['1st assault', 'firstAssault'], ['assaults', 'assaults']];
+  function renderSummary() {
+    var races = model.aiRaces(), fsm = model.fsm();
+    var rows = races.map(function (r) { return model.summaryAt(r, app.cur); });
+    var key = JSON.stringify(rows) + fsm.sig;
+    if (key === drawers.summaryKey) return;
+    drawers.summaryKey = key;
+    setText($('summaryAt'), 'at ' + fmtT(app.cur));
+    var body = $('summaryBody'); body.textContent = '';
+    if (!rows.length) { body.appendChild(el('div', 'muted small', 'No AI races yet.')); return; }
+    var tb = el('table', 'grid'), thead = el('thead'), hr = el('tr');
+    SUMMARY_COLS.forEach(function (c) { hr.appendChild(el('th', '', c[0])); });
+    thead.appendChild(hr); tb.appendChild(thead);
+    var tbody = el('tbody');
+    rows.forEach(function (s) {
+      var tr = el('tr');
+      var name = el('td'); var chip = el('span', 'chip'); chip.style.background = raceColor(s.race); chip.style.display = 'inline-block'; chip.style.marginRight = '6px';
+      name.appendChild(chip); name.appendChild(document.createTextNode(s.race)); tr.appendChild(name);
+      tr.appendChild(el('td', '', s.tier || '–'));
+      var stc = el('td', 'st');
+      if (s.eliminated) stc.appendChild(el('span', 'elim', 'ELIMINATED'));
+      else if (s.state) { var sp = el('span', '', s.scripted ? 'scripted' : stateLabel(fsm, s.state)); sp.style.background = stateColor(fsm, s.state); stc.appendChild(sp); }
+      else stc.appendChild(document.createTextNode('–'));
+      tr.appendChild(stc);
+      SUMMARY_COLS.slice(3).forEach(function (c) {
+        var v = s[c[1]], txt;
+        if (c[1] === 'firstMil' || c[1] === 'firstAssault') txt = v === null ? '–' : fmtT(v);
+        else if (c[1] === 'assaults') txt = s.scripted ? '–' : String(v);
+        else txt = v === null || v === undefined ? '–' : fmtNum(v);
+        tr.appendChild(el('td', txt === '–' ? 'na' : '', txt));
+      });
+      tbody.appendChild(tr);
+    });
+    tb.appendChild(tbody); body.appendChild(tb);
+  }
+
+  function renderTuning() {
+    var filter = $('tuneFilter').value.trim().toLowerCase(), onlyDiff = $('tuneDiff').checked;
+    var key = model.version + '|' + filter + '|' + onlyDiff;
+    if (key === drawers.tuningKey) return;
+    var T = model.paramsTable();
+    var sig = JSON.stringify(T) + '|' + filter + '|' + onlyDiff;
+    drawers.tuningKey = key;
+    if (sig === drawers.tuningSig) return;
+    drawers.tuningSig = sig;
+    var body = $('tuningBody'); body.textContent = '';
+    var rows = T.rows.filter(function (r) { return (!filter || r.key.toLowerCase().indexOf(filter) >= 0) && (!onlyDiff || r.differs); });
+    setText($('tuningInfo'), T.rows.length ? rows.length + ' of ' + T.rows.length + ' keys · ' + T.rows.filter(function (r) { return r.differs; }).length + ' differ' : '');
+    if (!T.tiers.length) { body.appendChild(el('div', 'muted small', model.meta ? 'meta.params is empty or missing in this log.' : 'No meta line yet.')); return; }
+    var byTier = {};
+    model.aiRaces().forEach(function (r) { var i = model.raceInfo(r); if (i && i.tier) (byTier[i.tier] = byTier[i.tier] || []).push(r); });
+    var tb = el('table', 'grid'), thead = el('thead'), hr = el('tr');
+    hr.appendChild(el('th', '', 'key'));
+    T.tiers.forEach(function (t) {
+      var th = el('th', T.used[t] ? 'used' : '', t);
+      if (byTier[t]) th.appendChild(el('small', '', byTier[t].join(', ')));
+      th.title = byTier[t] ? 'Used in this match by ' + byTier[t].join(', ') : 'Not used in this match';
+      hr.appendChild(th);
+    });
+    thead.appendChild(hr); tb.appendChild(thead);
+    var tbody = el('tbody');
+    rows.forEach(function (r) {
+      var tr = el('tr', r.differs ? 'diff' : '');
+      tr.appendChild(el('td', 'k', r.key));
+      r.values.forEach(function (v, i) {
+        var cls = v === undefined ? 'na' : r.odd[i] ? 'odd' : '';
+        var td = el('td', cls, v === undefined ? '–' : typeof v === 'string' ? (v === '' ? '""' : v) : typeof v === 'number' ? String(v) : JSON.stringify(v));
+        td.title = T.tiers[i] + '.' + r.key + (v === undefined ? ' (not set)' : ' = ' + JSON.stringify(v));
+        tr.appendChild(td);
+      });
+      tbody.appendChild(tr);
+    });
+    if (!rows.length) { var e0 = el('tr'), td0 = el('td', 'na', 'No keys match.'); td0.colSpan = T.tiers.length + 1; e0.appendChild(td0); tbody.appendChild(e0); }
+    tb.appendChild(tbody); body.appendChild(tb);
+  }
+
+  // ==================================================================== keyboard, drag and drop
+  document.addEventListener('keydown', function (e) {
+    var tag = e.target && e.target.tagName;
+    if (e.key === 'Escape' && (drawers.summary || drawers.tuning)) {
+      if (tag === 'INPUT' && e.target.value) return;
+      if (drawers.tuning) setDrawer('tuning', false); else setDrawer('summary', false);
+      return;
+    }
+    if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || e.metaKey || e.ctrlKey || e.altKey) return;
+    var r = model.timeRange(), t;
+    if (e.key === ' ' || e.code === 'Space') { e.preventDefault(); togglePlay(); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); t = model.nextTickTime(app.cur); setTimeUser(t === null ? r.t1 : t); app.playing = false; }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); t = model.prevTickTime(app.cur); setTimeUser(t === null ? r.t0 : t); app.playing = false; }
+    else if (e.key === 'Home') { e.preventDefault(); setTimeUser(r.t0); }
+    else if (e.key === 'End') { e.preventDefault(); setTimeUser(r.t1); }
+  });
+  var dragDepth = 0;
+  document.addEventListener('dragenter', function (e) { if (e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types, 'Files') >= 0) { dragDepth++; $('drop').classList.add('on'); } });
+  document.addEventListener('dragleave', function () { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) $('drop').classList.remove('on'); });
+  document.addEventListener('dragover', function (e) { e.preventDefault(); });
+  document.addEventListener('drop', function (e) {
+    e.preventDefault(); dragDepth = 0; $('drop').classList.remove('on');
+    var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (f) { loadFile(f); if (!$('logSel').hidden) { $('logSel').dataset.sig = ''; refreshLogList(); } }
+  });
+
+  // ==================================================================== frame loop
+  var lastFrame = performance.now(), lastVersion = -1, lastCur = NaN, markersActive = false, lastMatchNo = 1;
+  function invalidate() { lastVersion = -1; mapView.dirty = true; }
+  function frame(now) {
+    var dt = Math.min(0.25, (now - lastFrame) / 1000); lastFrame = now;
+    var r = model.timeRange();
+    if (app.follow && app.mode === 'server') app.cur = r.t1;
+    else if (app.playing) {
+      app.cur += dt * app.speed;
+      if (app.cur >= r.t1) { app.cur = r.t1; if (!isLive()) app.playing = false; }
+    }
+    if (app.cur > r.t1) app.cur = r.t1;
+    if (app.cur < r.t0) app.cur = r.t0;
+    var changed = model.version !== lastVersion, moved = app.cur !== lastCur;
+    if (model.matchNo !== lastMatchNo) {
+      if (model.matchNo > 1) { app.note = 'New match started in this log (match ' + model.matchNo + '), showing it'; mapView.fitPending = true; mapView.dirty = true; }
+      lastMatchNo = model.matchNo;
+    }
+    if (changed) { syncPanels(); syncChartSelects(); renderLegend(); renderStateLegend(); renderTrailsBtn(); }
+    if (changed || moved) { panels.list.forEach(updatePanel); renderDrawers(); }
+    else panels.list.forEach(function (p) { if (p.hover !== null || p.infoText === '') updatePanel(p); });
+    if (changed || moved || mapView.dirty || mapView.focus || markersActive) { markersActive = drawMap(now) && app.playing; mapView.dirty = false; }
+    drawTimeline(now);
+    renderTop();
+    lastVersion = model.version; lastCur = app.cur;
+    requestAnimationFrame(frame);
+  }
+  window.addEventListener('resize', function () { mapView.dirty = true; });
+
+  // ==================================================================== start
+  if (FILE_MODE) {
+    app.mode = 'file';
+    setStatus('idle', 'Open or drop a .jsonl log (live following needs serve.py)');
+  } else {
+    var q = new URLSearchParams(location.search).get('name');
+    startServer(q || null);
+    refreshLogList();
+    setInterval(refreshLogList, 10000);
+  }
+  requestAnimationFrame(frame);
+  window.__aiViewer = { model: model, app: app };   // for debugging from the console
+})();
+</script>
+</body>
+</html>

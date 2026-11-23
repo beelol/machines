@@ -179,6 +179,15 @@ MachGuiStartupData::GameSettings::GameSettings():
 		techLevel_ = MachLog::TECH_LEVEL_DEFAULT;
 	}
 
+	if( SysRegistry::instance().onlyOpenKey( "Game Settings\\AI Difficulty", &handle, SysRegistry::CURRENT_USER ) == SysRegistry::SUCCESS )
+	{
+		aiDifficulty_ = (MachLog::AIDifficulty)SysRegistry::instance().queryIntegerValue( "Game Settings\\AI Difficulty", "Value", SysRegistry::CURRENT_USER );
+	}
+	else
+	{
+		aiDifficulty_ = MachLog::AI_DIFFICULTY_MEDIUM;
+	}
+
 	if( SysRegistry::instance().onlyOpenKey( "Game Settings\\Fog Of War", &handle, SysRegistry::CURRENT_USER ) == SysRegistry::SUCCESS )
 	{
 		fogOfWar_ = (bool)SysRegistry::instance().queryIntegerValue( "Game Settings\\Fog Of War", "Value", SysRegistry::CURRENT_USER );
@@ -220,6 +229,7 @@ MachGuiStartupData::GameSettings::~GameSettings()
 	SysRegistry::instance().setIntegerValue( "Game Settings\\Starting Positions", "Value", startingPosition_, SysRegistry::CURRENT_USER );
 	SysRegistry::instance().setIntegerValue( "Game Settings\\Victory Condition", "Value", victoryCondition_, SysRegistry::CURRENT_USER );
 	SysRegistry::instance().setIntegerValue( "Game Settings\\Tech Level", "Value", techLevel_, SysRegistry::CURRENT_USER );
+	SysRegistry::instance().setIntegerValue( "Game Settings\\AI Difficulty", "Value", aiDifficulty_, SysRegistry::CURRENT_USER );
 	SysRegistry::instance().setIntegerValue( "Game Settings\\Fog Of War", "Value", fogOfWar_, SysRegistry::CURRENT_USER );
 	SysRegistry::instance().setIntegerValue( "Game Settings\\Broadcast Alliances", "Value", broadcastAlliances_, SysRegistry::CURRENT_USER );
 	SysRegistry::instance().setIntegerValue( "Game Settings\\Disable First Person", "Value", disableFirstPerson_, SysRegistry::CURRENT_USER );
@@ -1499,6 +1509,68 @@ string MachGuiStartupData::techLevelStr() const
 			return resStr.asString();
 		}
 		DEFAULT_ASSERT_BAD_CASE( techLevel() );
+	}
+
+	return "bad";
+}
+
+///////////////////////////////////////////////////////////////////////////////////////////////
+
+void MachGuiStartupData::aiDifficulty( MachLog::AIDifficulty difficulty )
+{
+	gameSettings()->aiDifficulty_ = difficulty;
+}
+
+void MachGuiStartupData::aiDifficulty( const string& str )
+{
+	GuiResourceString easyStr( IDS_MENU_AIDIFFICULTYEASY );
+	GuiResourceString mediumStr( IDS_MENU_AIDIFFICULTYMED );
+	GuiResourceString hardStr( IDS_MENU_AIDIFFICULTYHARD );
+
+	if ( strcasecmp( easyStr.asString().c_str(), str.c_str() ) == 0 )
+	{
+		aiDifficulty( MachLog::AI_DIFFICULTY_EASY );
+	}
+	else if ( strcasecmp( mediumStr.asString().c_str(), str.c_str() ) == 0 )
+	{
+		aiDifficulty( MachLog::AI_DIFFICULTY_MEDIUM );
+	}
+	else if ( strcasecmp( hardStr.asString().c_str(), str.c_str() ) == 0 )
+	{
+		aiDifficulty( MachLog::AI_DIFFICULTY_HARD );
+	}
+ 	else
+	{
+		ASSERT_INFO( str );
+		ASSERT( false, "MachGuiStartupData::aiDifficulty passed invalid string" );
+	}
+}
+
+MachLog::AIDifficulty MachGuiStartupData::aiDifficulty() const
+{
+	return gameSettings_.aiDifficulty_;
+}
+
+string MachGuiStartupData::aiDifficultyStr() const
+{
+	switch ( aiDifficulty() )
+	{
+		case MachLog::AI_DIFFICULTY_EASY:
+		{
+			GuiResourceString resStr( IDS_MENU_AIDIFFICULTYEASY );
+			return resStr.asString();
+		}
+		case MachLog::AI_DIFFICULTY_MEDIUM:
+		{
+			GuiResourceString resStr( IDS_MENU_AIDIFFICULTYMED );
+			return resStr.asString();
+		}
+		case MachLog::AI_DIFFICULTY_HARD:
+		{
+			GuiResourceString resStr( IDS_MENU_AIDIFFICULTYHARD );
+			return resStr.asString();
+		}
+		DEFAULT_ASSERT_BAD_CASE( aiDifficulty() );
 	}
 
 	return "bad";

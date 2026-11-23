@@ -67,6 +67,7 @@ private:
 	MachGuiDropDownListBoxCreator* pStartingPosSelector_;
 	MachGuiDropDownListBoxCreator* pVictorySelector_;
 	MachGuiDropDownListBoxCreator* pTechLevelSelector_;
+	MachGuiDropDownListBoxCreator* pAIDifficultySelector_;
 	MachGuiDropDownListBoxCreator* pAlliancesSelector_;
 	MachGuiDropDownListBoxCreator* pDisableFirstPersonSelector_;
 };

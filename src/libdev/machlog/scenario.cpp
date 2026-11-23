@@ -8,6 +8,8 @@
 //  TBD: This should be in mcmotseq.hpp, it will cause big recompiles though - Bob
 #include "stdlib/string.hpp"
 #include <memory>
+#include <cstdlib>
+#include <cctype>
 
 #include "system/metafile.hpp"
 #include "system/metaistr.hpp"
@@ -43,6 +45,7 @@
 #include "machlog/beacon.hpp"
 #include "machlog/construc.hpp"
 #include "machlog/cntrl_ai.hpp"
+#include "machlog/aidifdat.hpp"
 #include "machlog/cntrl_pc.hpp"
 #include "machlog/factory.hpp"
 #include "machlog/garrison.hpp"
@@ -74,6 +77,40 @@
 #include "machlog/consitem.hpp"
 #include "machlog/constree.hpp"
 
+// Hidden test runs only: MACH_AI_TIERS=<tier>[,<tier>...], each easy|medium|hard|original,
+// overrides the tier of the nth skirmish/multiplayer AI created, cycling through the list.
+// Returns false, leaving *pDifficulty alone, when the variable is unset or the entry is unknown.
+static bool testOverrideAIDifficulty( size_t aiIndex, MachLog::AIDifficulty* pDifficulty )
+{
+	const char* pTiers = getenv( "MACH_AI_TIERS" );
+	if( pTiers == NULL or *pTiers == '\0' )
+		return false;
+
+	ctl_vector< string > names;
+	string name;
+	for( const char* pC = pTiers; ; ++pC )
+	{
+		if( *pC == ',' or *pC == '\0' )
+		{
+			names.push_back( name );
+			name = "";
+			if( *pC == '\0' )
+				break;
+		}
+		else if( not isspace( (unsigned char)*pC ) )
+			name += (char)tolower( (unsigned char)*pC );
+	}
+
+	const string& wanted = names[ aiIndex % names.size() ];
+	if( wanted == "easy" )			*pDifficulty = MachLog::AI_DIFFICULTY_EASY;
+	else if( wanted == "medium" )	*pDifficulty = MachLog::AI_DIFFICULTY_MEDIUM;
+	else if( wanted == "hard" )		*pDifficulty = MachLog::AI_DIFFICULTY_HARD;
+	else if( wanted == "original" )	*pDifficulty = MachLog::AI_DIFFICULTY_ORIGINAL;
+	else
+		return false;
+
+	return true;
+}
 
 //static
 void MachLogScenario::load
@@ -144,6 +181,8 @@ void MachLogScenario::load
 	//if a player has not been defined then the entry for that race should indicate this by the NOT_DEFINED marker.
 	ASSERT( playersCreationData.size() == 0 or playersCreationData.size() == 4,"Defined players data must have 0 or 4 entries\n" );
 	bool useCreationData = playersCreationData.size() > 0;
+	// Skirmish/multiplayer AI controllers created so far, for MACH_AI_TIERS.
+	size_t nTieredAIsCreated = 0;
 	if( not useCreationData )
 		races.gameType( MachLog::CAMPAIGN_SINGLE_PLAYER );
 	else if( MachLogNetwork::instance().isNetworkGame() )
@@ -169,6 +208,7 @@ void MachLogScenario::load
 		MachLogGameCreationData::PlayerCreationData data;
 		data.colour_ = i;
 		data.type_ = MachLog::NOT_DEFINED;
+		data.difficulty_ = MachLog::AI_DIFFICULTY_ORIGINAL;
 		defaultData.push_back( data );
 		useData.push_back( data );
 	}
@@ -205,10 +245,12 @@ void MachLogScenario::load
 		{
 			useData[i].type_ = playersCreationData[i].type_;
 			useData[i].colour_ = playersCreationData[i].colour_;
+			useData[i].difficulty_ = playersCreationData[i].difficulty_;
 		}
 		else
 		{
 			useData[i].type_ = defaultData[i].type_;
+			useData[i].difficulty_ = defaultData[i].difficulty_;
 		}
 		HAL_STREAM("MachLogScenario::Load useData element " << i << " " << useData[i] << std::endl );
 	}
@@ -387,7 +429,25 @@ void MachLogScenario::load
             }
 			else if( useData[parsedRace].type_ == MachLog::AI_LOCAL or useData[parsedRace].type_ == MachLog::AI_REMOTE )
             {
-				pCtl = _NEW( MachLogAIController( pRace, pPhysObject, parser.tokens()[2] ) );
+				// Campaign AIs have no tier: the original game's rules and the .scn's own strategy
+				// script. Skirmish/multiplayer AIs take their tier from the creation data and also
+				// run the .scn's own script: the map's designer tuned it, and the .scn assigns the
+				// starting machines to its squads by index. A tier's BASE_SPL only replaces it when
+				// the chart names a real path rather than MAP.
+				MachLog::AIDifficulty aiDifficulty = MachLog::AI_DIFFICULTY_ORIGINAL;
+				string aiRules = parser.tokens()[2];
+				if( useCreationData )
+				{
+					aiDifficulty = useData[parsedRace].difficulty_;
+					testOverrideAIDifficulty( nTieredAIsCreated++, &aiDifficulty );
+					if( aiDifficulty != MachLog::AI_DIFFICULTY_ORIGINAL )
+					{
+						const string& baseSpl = MachLogAIDifficultyData::instance().params( aiDifficulty ).baseSpl_;
+						if( baseSpl.length() > 0 and baseSpl != MachLogAIDifficultyData::mapScriptToken() )
+							aiRules = baseSpl;
+					}
+				}
+				pCtl = _NEW( MachLogAIController( pRace, pPhysObject, aiRules, aiDifficulty ) );
 				pAICtl = (MachLogAIController*)pCtl;
 				pAICtl->checkForDynamicAllies( false );
 				//if use creation data is true then we came from skirmish/multiplayer

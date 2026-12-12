@@ -45,8 +45,10 @@ except ImportError:  # pragma: no cover
 import assets  # noqa: E402
 import backends  # noqa: E402
 import bmpio  # noqa: E402
+import engine  # noqa: E402
+import models  # noqa: E402
 
-PIPELINE_VERSION = 3
+PIPELINE_VERSION = 6  # 6: 5 limited to 3D textures (2D keys stay transparent); 5: opaque 3D names with FF00FF texels -> black, opaque output (as drawn); 4: smooth _ba alpha maps upscaled bilinear (no ringing), lower-case output paths
 DEFAULT_CATEGORIES = ("model_texture", "terrain")
 
 
@@ -71,7 +73,10 @@ def source_plan(row: dict, root: Path) -> dict:
             rgb_rel = cm  # texbody.cpp:276-288 loads the _c/_bc colour map instead
         if bilinear and am:
             alpha_rel, mode = am, "alpha"  # texbody.cpp:301-335 separate alpha map
-    return {"rel": rel, "rgb": rgb_rel, "alpha": alpha_rel, "mode": mode}
+    # 3D textures (RenITexBody) are drawn opaque unless the name says _t/_bt; 2D surfaces (GUI,
+    # cursors, fonts) are colour-keyed blits, so their key must stay transparent.
+    opaque = row["category"] in ("model_texture", "terrain") and not transparent
+    return {"rel": rel, "rgb": rgb_rel, "alpha": alpha_rel, "mode": mode, "opaque": opaque}
 
 
 def load_rgba(plan: dict, root: Path):
@@ -82,7 +87,15 @@ def load_rgba(plan: dict, root: Path):
         alpha = am[:, :, 2].astype(np.uint8)
     else:
         key = (rgb[:, :, 0] == 255) & (rgb[:, :, 1] == 0) & (rgb[:, :, 2] == 255)
-        alpha = np.where(key, 0, 255).astype(np.uint8)
+        if not plan.get("opaque"):
+            alpha = np.where(key, 0, 255).astype(np.uint8)
+        else:
+            # Opaque name: copyWithColourKeyEmulation still turns FF00FF into (0,0,0,0), but the
+            # texture is drawn in the opaque pass (alpha_ = false, no alpha test), so those texels
+            # show as black. Reproduce that and keep the override opaque (the hook keeps alpha_
+            # name-based, so alpha < 255 here would never be used anyway).
+            rgb[key] = 0
+            alpha = np.full(key.shape, 255, np.uint8)
     return rgb, alpha
 
 
@@ -127,9 +140,12 @@ def pad(img: np.ndarray, p: int, wrap_h: bool, wrap_v: bool) -> np.ndarray:
     return img
 
 
-def upscale_alpha(alpha: np.ndarray, scale: int) -> np.ndarray:
+def upscale_alpha(alpha: np.ndarray, scale: int, smooth_map: bool = False) -> np.ndarray:
+    """Lanczos for colour-key masks (thresholded afterwards). A _ba alpha map is used as is, so it
+    is resampled bilinearly: Lanczos ringing clipped at 0/255 would shift its mean opacity."""
     h, w = alpha.shape
-    im = Image.fromarray(alpha, "L").resize((w * scale, h * scale), Image.LANCZOS)
+    im = Image.fromarray(alpha, "L").resize((w * scale, h * scale),
+                                            Image.BILINEAR if smooth_map else Image.LANCZOS)
     return np.asarray(im, dtype=np.uint8)
 
 
@@ -142,7 +158,7 @@ def process_one(plan: dict, row: dict, root: Path, backend, scale: int, opts: di
     wrap_v = row.get("tileable_v") == "1" and opts["wrap"]
     p = min(opts["pad"], h, w)
     up = backend.upscale(pad(filled, p, wrap_h, wrap_v), scale)
-    a_up = upscale_alpha(pad(alpha, p, wrap_h, wrap_v), scale)
+    a_up = upscale_alpha(pad(alpha, p, wrap_h, wrap_v), scale, smooth_map=plan["mode"] == "alpha")
     ps = p * scale
     up = up[ps:ps + h * scale, ps:ps + w * scale]
     a_up = a_up[ps:ps + h * scale, ps:ps + w * scale]
@@ -162,7 +178,8 @@ def write_outputs(out_root: Path, plan: dict, up, a_up, fmt: str) -> list[str]:
     rel = plan["rel"]
     written = []
     if fmt == "png":
-        dst = out_root / (os.path.splitext(rel)[0] + ".png")
+        # the path MACH_HD_TEXTURES looks up: lower case, .png (engine.relative_override)
+        dst = out_root / engine.output_rel(rel)
         dst.parent.mkdir(parents=True, exist_ok=True)
         if (a_up == 255).all():
             Image.fromarray(up, "RGB").save(dst, optimize=False)
@@ -195,6 +212,24 @@ def sha1_file(p: Path) -> str:
 
 def select_rows(inv_path: Path, a) -> list[dict]:
     rows = list(csv.DictReader(inv_path.open()))
+    if a.texture_category:
+        import categories
+        man = categories.load(Path(a.category_manifest))["textures"]
+        by = {r["path"]: r for r in rows}
+        only = None
+        if getattr(a, "paths_file", None):  # with --texture-category: restrict to these paths
+            only = {l.strip() for l in Path(a.paths_file).read_text().splitlines()
+                    if l.strip() and not l.startswith("#")}
+        out = []
+        for rel, e in man.items():
+            if e["status"] != "loaded" or e["category"] not in a.texture_category:
+                continue
+            if only is not None and rel not in only:
+                continue
+            if categories.kept_reason(rel, e, a.min_size):
+                continue
+            out.append(by[rel])
+        return out
     if a.paths_file:
         wanted = [l.strip() for l in Path(a.paths_file).read_text().splitlines()
                   if l.strip() and not l.startswith("#")]
@@ -204,6 +239,7 @@ def select_rows(inv_path: Path, a) -> list[dict]:
             sys.exit(f"paths not in inventory: {missing[:5]}")
         return [by[w] for w in wanted]
     cats = set(a.category or DEFAULT_CATEGORIES)
+    by_path = {x["path"]: x for x in rows}
     out = []
     for r in rows:
         if r["error"] or r["category"] not in cats or r["role"] != "main":
@@ -214,7 +250,7 @@ def select_rows(inv_path: Path, a) -> list[dict]:
             continue
         if a.exclude and any(fnmatch.fnmatch(r["path"], g) for g in a.exclude):
             continue
-        if a.min_size and max(int(r["width"]), int(r["height"])) <= a.min_size:
+        if a.min_size and max(engine.loaded_size(r, by_path)) <= a.min_size:
             continue
         out.append(r)
     return out
@@ -240,6 +276,8 @@ def _run_job(args):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--model", help="model name from models.json (sets --backend and its options), "
+                                     "e.g. RealESRGAN_x4plus, realesr-general-x4v3, lanczos")
     ap.add_argument("--backend", default="lanczos", choices=sorted(backends.BACKENDS))
     ap.add_argument("--backend-opt", action="append", default=[], metavar="KEY=VALUE",
                     help="backend option, e.g. model=realesrgan-x4plus, weights=/path.pth, mode=lowlatency")
@@ -254,7 +292,12 @@ def main(argv=None):
                     help=f"repeatable; default {', '.join(DEFAULT_CATEGORIES)}")
     ap.add_argument("--include", action="append", help="fnmatch glob on relative path (repeatable)")
     ap.add_argument("--exclude", action="append", help="fnmatch glob on relative path (repeatable)")
-    ap.add_argument("--paths-file", help="explicit list of relative paths, one per line")
+    ap.add_argument("--paths-file", help="explicit list of relative paths, one per line (with "
+                    "--texture-category: only those of the category's textures)")
+    ap.add_argument("--texture-category", action="append",
+                    help="PR category from the category manifest (terrain, machines, buildings, weapons, "
+                         "effects, shared, misc); repeatable; selects every loaded texture in it")
+    ap.add_argument("--category-manifest", default=str(assets.RUN_DIR / "categories.json"))
     ap.add_argument("--include-unused", action="store_true", help="also process texture2 fallback sets")
     ap.add_argument("--min-size", type=int, default=0,
                     help="skip textures whose larger side is <= this (e.g. 8: flat-colour tiles; the "
@@ -269,13 +312,22 @@ def main(argv=None):
     a = ap.parse_args(argv)
 
     root = Path(a.root).resolve()
-    out_root = Path(a.out or assets.RUN_DIR / "out" / f"{a.backend}-x{a.scale}").resolve()
+    label = a.backend
+    if a.model:
+        m = models.get(a.model)
+        ok, why = models.available(m)
+        if not ok and not a.dry_run:
+            sys.exit(f"model {m['name']} unavailable: {why}")
+        a.backend, mopts = models.backend_args(m)
+        a.backend_opt = [f"{k}={v}" for k, v in mopts.items()] + a.backend_opt
+        label = m["name"]
+    out_root = Path(a.out or assets.RUN_DIR / "out" / f"{label}-x{a.scale}").resolve()
     if root in out_root.parents or out_root == root:
         sys.exit("refusing to write inside the game data directory")
     bopts = dict(kv.split("=", 1) for kv in a.backend_opt)
     backend = backends.make(a.backend, **bopts)
     opts = {"pad": a.pad, "wrap": a.wrap, "alpha_threshold": a.alpha_threshold}
-    settings = {"backend": a.backend, "scale": a.scale, "format": a.format, "pipeline": PIPELINE_VERSION,
+    settings = {"model": label, "backend": a.backend, "scale": a.scale, "format": a.format, "pipeline": PIPELINE_VERSION,
                 **opts, **backend.settings()}
 
     rows = select_rows(Path(a.inventory), a)
@@ -292,8 +344,11 @@ def main(argv=None):
     for r in rows:
         plan = source_plan(r, root)
         inputs = {p: sha1_file(root / p) for p in {plan["rgb"], plan["alpha"], plan["rel"]} if p}
+        # transparency is part of the key: the same bitmap under an opaque and a _t name (hedge_b /
+        # hedge_t) is keyed in one and painted black in the other
         key = hashlib.sha1(json.dumps([sorted(inputs.values()), settings, r.get("tileable_h"),
-                                       r.get("tileable_v")], sort_keys=True).encode()).hexdigest()
+                                       r.get("tileable_v"), plan["mode"], bool(plan.get("opaque"))],
+                                      sort_keys=True).encode()).hexdigest()
         prev = manifest.get(plan["rel"])
         if prev and prev.get("key") == key and all((out_root / o).exists() for o in prev.get("outputs", [])):
             skipped += 1
@@ -383,6 +438,8 @@ def main(argv=None):
 
 def _map_dup(rep_rel: str, dup_rel: str, out_rel: str) -> str:
     """Map an output written for rep_rel (main file or one of its companions) to dup_rel."""
+    if out_rel == engine.output_rel(rep_rel):  # the main PNG: always the hook path of dup_rel
+        return engine.output_rel(dup_rel)
     rep_dir, rep_leaf = os.path.split(rep_rel)
     dup_dir, dup_leaf = os.path.split(dup_rel)
     rep_base = assets.split_suffix(os.path.splitext(rep_leaf)[0])[0]

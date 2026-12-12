@@ -1,0 +1,103 @@
+diff --git a/sampler_invsr.py b/sampler_invsr.py
+index c6221a2..1fc7125 100644
+--- a/sampler_invsr.py
++++ b/sampler_invsr.py
+@@ -79,7 +79,7 @@ class BaseSampler:
+             sd_pipe = StableDiffusionInvEnhancePipeline.from_pipe(base_pipe)
+         else:
+             raise ValueError(f"Unsupported base model: {self.configs.base_model}!")
+-        sd_pipe.to(f"cuda")
++        sd_pipe.to(os.environ.get("SR_DEVICE", "mps"))
+         if self.configs.sliced_vae:
+             sd_pipe.vae.enable_slicing()
+         if self.configs.tiled_vae:
+@@ -94,11 +94,11 @@ class BaseSampler:
+         model_configs = self.configs.model_start
+         params = model_configs.get('params', dict)
+         model_start = util_common.get_obj_from_str(model_configs.target)(**params)
+-        model_start.cuda()
++        model_start.to(os.environ.get("SR_DEVICE", "mps"))
+         ckpt_path = model_configs.get('ckpt_path')
+         assert ckpt_path is not None
+         self.write_log(f"Loading started model from {ckpt_path}...")
+-        state = torch.load(ckpt_path, map_location=f"cuda")
++        state = torch.load(ckpt_path, map_location=os.environ.get("SR_DEVICE", "mps"))
+         if 'state_dict' in state:
+             state = state['state_dict']
+         util_net.reload_model(model_start, state)
+@@ -195,7 +195,7 @@ class InvSamplerSR(BaseSampler):
+                 ).images
+ 
+                 # end.record()
+-                # torch.cuda.synchronize()
++                # None  # None  # torch.cuda.synchronize()
+                 # print(f"Time: {start.elapsed_time(end):.6f}")
+ 
+                 im_spliter.update(res_sr_pch, index_infos)
+@@ -254,7 +254,7 @@ class InvSamplerSR(BaseSampler):
+                 dataset, batch_size=bs, shuffle=False, drop_last=False,
+             )
+             for data in dataloader:
+-                res = self.sample_func(data['lq'].cuda())
++                res = self.sample_func(data['lq'].to(os.environ.get("SR_DEVICE", "mps")))
+ 
+                 for jj in range(res.shape[0]):
+                     im_name = Path(data['path'][jj]).stem
+@@ -262,7 +262,7 @@ class InvSamplerSR(BaseSampler):
+                     util_image.imwrite(res[jj], save_path, dtype_in='float32')
+         else:
+             im_cond = util_image.imread(in_path, chn='rgb', dtype='float32')  # h x w x c
+-            im_cond = util_image.img2tensor(im_cond).cuda()                   # 1 x c x h x w
++            im_cond = util_image.img2tensor(im_cond).to(os.environ.get("SR_DEVICE", "mps"))                   # 1 x c x h x w
+ 
+             image = self.sample_func(im_cond).squeeze(0)
+ 
+diff --git a/src/diffusers/pipelines/stable_diffusion/pipeline_stable_diffusion_inversion_sr.py b/src/diffusers/pipelines/stable_diffusion/pipeline_stable_diffusion_inversion_sr.py
+index 76972bf..7e8a992 100644
+--- a/src/diffusers/pipelines/stable_diffusion/pipeline_stable_diffusion_inversion_sr.py
++++ b/src/diffusers/pipelines/stable_diffusion/pipeline_stable_diffusion_inversion_sr.py
+@@ -1,3 +1,4 @@
++import os
+ # Copyright 2024 The HuggingFace Team. All rights reserved.
+ #
+ # Licensed under the Apache License, Version 2.0 (the "License");
+@@ -55,7 +56,7 @@ EXAMPLE_DOC_STRING = """
+ 
+         >>> from diffusers import StableDiffusionImg2ImgPipeline
+ 
+-        >>> device = "cuda"
++        >>> device = os.environ.get("SR_DEVICE", "mps")
+         >>> model_id_or_path = "runwayml/stable-diffusion-v1-5"
+         >>> pipe = StableDiffusionImg2ImgPipeline.from_pretrained(model_id_or_path, torch_dtype=torch.float16)
+         >>> pipe = pipe.to(device)
+@@ -1049,7 +1050,7 @@ class StableDiffusionInvEnhancePipeline(
+ 
+         # 6. Prepare latent variables
+         if getattr(self, 'start_noise_predictor', None) is not None:
+-            with torch.amp.autocast('cuda'):
++            with torch.amp.autocast(os.environ.get("SR_DEVICE", "mps")):
+                 noise = self.start_noise_predictor(
+                     image, latent_timestep, sample_posterior=True, center_input_sample=True,
+                 )
+@@ -1109,7 +1110,7 @@ class StableDiffusionInvEnhancePipeline(
+                 # compute the previous noisy sample x_t -> x_t-1
+                 if getattr(self, 'intermediate_noise_predictor', None) is not None and i + 1 < len(timesteps):
+                     t_next = timesteps[i+1]
+-                    with torch.amp.autocast('cuda'):
++                    with torch.amp.autocast(os.environ.get("SR_DEVICE", "mps")):
+                         noise = self.intermediate_noise_predictor(image, t_next, center_input_sample=True)
+                     extra_step_kwargs['noise'] = noise
+                 latents = self.scheduler.step(noise_pred, t, latents, **extra_step_kwargs, return_dict=False)[0]
+diff --git a/utils/util_image.py b/utils/util_image.py
+index 746127c..15e4a89 100644
+--- a/utils/util_image.py
++++ b/utils/util_image.py
+@@ -932,7 +932,7 @@ class ImageSpliterTh:
+         self.count_pchs = 0
+ 
+         self.im_ori = im
+-        self.dtype = torch.float64
++        self.dtype = torch.float32 if im.device.type == "mps" else torch.float64  # MPS has no float64
+         self.im_res = torch.zeros([bs, chn, height*sf, width*sf], dtype=self.dtype, device=im.device)
+         self.pixel_count = torch.zeros([bs, chn, height*sf, width*sf], dtype=self.dtype, device=im.device)
+ 

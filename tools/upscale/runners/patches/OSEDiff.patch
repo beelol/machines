@@ -1,0 +1,156 @@
+diff --git a/my_utils/devices.py b/my_utils/devices.py
+index 7313838..25fb905 100644
+--- a/my_utils/devices.py
++++ b/my_utils/devices.py
+@@ -1,3 +1,4 @@
++import os
+ import sys
+ import contextlib
+ from functools import lru_cache
+@@ -6,7 +7,7 @@ import torch
+ #from modules import errors
+ 
+ if sys.platform == "darwin":
+-    from modules import mac_specific
++    mac_specific = type("mac_specific", (), {"has_mps": torch.backends.mps.is_available(), "torch_mps_gc": staticmethod(lambda: torch.mps.empty_cache())})  # A1111 module not shipped
+ 
+ 
+ def has_mps() -> bool:
+@@ -17,7 +18,7 @@ def has_mps() -> bool:
+ 
+ 
+ def get_cuda_device_string():
+-    return "cuda"
++    return os.environ.get("SR_DEVICE", "mps")
+ 
+ 
+ def get_optimal_device_name():
+@@ -65,7 +66,7 @@ enable_tf32()
+ #errors.run(enable_tf32, "Enabling TF32")
+ 
+ cpu = torch.device("cpu")
+-device = device_interrogate = device_gfpgan = device_esrgan = device_codeformer = torch.device("cuda")
++device = device_interrogate = device_gfpgan = device_esrgan = device_codeformer = torch.device(os.environ.get("SR_DEVICE", "mps"))
+ dtype = torch.float16
+ dtype_vae = torch.float16
+ dtype_unet = torch.float16
+@@ -93,11 +94,11 @@ def autocast(disable=False):
+     if disable:
+         return contextlib.nullcontext()
+ 
+-    return torch.autocast("cuda")
++    return torch.autocast(os.environ.get("SR_DEVICE", "mps"))
+ 
+ 
+ def without_autocast(disable=False):
+-    return torch.autocast("cuda", enabled=False) if torch.is_autocast_enabled() and not disable else contextlib.nullcontext()
++    return torch.autocast(os.environ.get("SR_DEVICE", "mps"), enabled=False) if torch.is_autocast_enabled() and not disable else contextlib.nullcontext()
+ 
+ 
+ class NansException(Exception):
+diff --git a/osediff.py b/osediff.py
+index 3c60dd8..95d7d34 100644
+--- a/osediff.py
++++ b/osediff.py
+@@ -72,10 +72,10 @@ class OSEDiff_gen(torch.nn.Module):
+         super().__init__()
+ 
+         self.tokenizer = AutoTokenizer.from_pretrained(args.pretrained_model_name_or_path, subfolder="tokenizer")
+-        self.text_encoder = CLIPTextModel.from_pretrained(args.pretrained_model_name_or_path, subfolder="text_encoder").cuda()
++        self.text_encoder = CLIPTextModel.from_pretrained(args.pretrained_model_name_or_path, subfolder="text_encoder").to(os.environ.get("SR_DEVICE", "mps"))
+         self.noise_scheduler = DDPMScheduler.from_pretrained(args.pretrained_model_name_or_path, subfolder="scheduler")
+-        self.noise_scheduler.set_timesteps(1, device="cuda")
+-        self.noise_scheduler.alphas_cumprod = self.noise_scheduler.alphas_cumprod.cuda()
++        self.noise_scheduler.set_timesteps(1, device=os.environ.get("SR_DEVICE", "mps"))
++        self.noise_scheduler.alphas_cumprod = self.noise_scheduler.alphas_cumprod.to(os.environ.get("SR_DEVICE", "mps"))
+         self.args = args
+ 
+         self.vae, self.lora_vae_modules_encoder = initialize_vae(self.args)
+@@ -83,9 +83,9 @@ class OSEDiff_gen(torch.nn.Module):
+         self.lora_rank_unet = self.args.lora_rank
+         self.lora_rank_vae = self.args.lora_rank
+ 
+-        self.unet.to("cuda")
+-        self.vae.to("cuda")
+-        self.timesteps = torch.tensor([999], device="cuda").long()
++        self.unet.to(os.environ.get("SR_DEVICE", "mps"))
++        self.vae.to(os.environ.get("SR_DEVICE", "mps"))
++        self.timesteps = torch.tensor([999], device=os.environ.get("SR_DEVICE", "mps")).long()
+         self.text_encoder.requires_grad_(False)
+ 
+     def set_train(self):
+@@ -247,11 +247,11 @@ class OSEDiff_test(torch.nn.Module):
+         super().__init__()
+ 
+         self.args = args
+-        self.device =  torch.device('cuda' if torch.cuda.is_available() else 'cpu')
++        self.device =  torch.device(os.environ.get("SR_DEVICE", "mps"))
+         self.tokenizer = AutoTokenizer.from_pretrained(self.args.pretrained_model_name_or_path, subfolder="tokenizer")
+         self.text_encoder = CLIPTextModel.from_pretrained(self.args.pretrained_model_name_or_path, subfolder="text_encoder")
+         self.noise_scheduler = DDPMScheduler.from_pretrained(args.pretrained_model_name_or_path, subfolder="scheduler")
+-        self.noise_scheduler.set_timesteps(1, device="cuda")
++        self.noise_scheduler.set_timesteps(1, device=os.environ.get("SR_DEVICE", "mps"))
+         self.vae = AutoencoderKL.from_pretrained(self.args.pretrained_model_name_or_path, subfolder="vae")
+         self.unet = UNet2DConditionModel.from_pretrained(self.args.pretrained_model_name_or_path, subfolder="unet")
+ 
+@@ -271,11 +271,11 @@ class OSEDiff_test(torch.nn.Module):
+             self.vae = self.vae.merge_and_unload()
+             self.unet = self.unet.merge_and_unload()
+ 
+-        self.unet.to("cuda", dtype=self.weight_dtype)
+-        self.vae.to("cuda", dtype=self.weight_dtype)
+-        self.text_encoder.to("cuda", dtype=self.weight_dtype)
+-        self.timesteps = torch.tensor([999], device="cuda").long() 
+-        self.noise_scheduler.alphas_cumprod = self.noise_scheduler.alphas_cumprod.cuda()
++        self.unet.to(os.environ.get("SR_DEVICE", "mps"), dtype=self.weight_dtype)
++        self.vae.to(os.environ.get("SR_DEVICE", "mps"), dtype=self.weight_dtype)
++        self.text_encoder.to(os.environ.get("SR_DEVICE", "mps"), dtype=self.weight_dtype)
++        self.timesteps = torch.tensor([999], device=os.environ.get("SR_DEVICE", "mps")).long() 
++        self.noise_scheduler.alphas_cumprod = self.noise_scheduler.alphas_cumprod.to(os.environ.get("SR_DEVICE", "mps"))
+ 
+         
+ 
+@@ -452,11 +452,11 @@ class OSEDiff_inference_time(torch.nn.Module):
+         super().__init__()
+ 
+         self.args = args
+-        self.device =  torch.device('cuda' if torch.cuda.is_available() else 'cpu')
++        self.device =  torch.device(os.environ.get("SR_DEVICE", "mps"))
+         self.tokenizer = AutoTokenizer.from_pretrained(self.args.pretrained_model_name_or_path, subfolder="tokenizer")
+         self.text_encoder = CLIPTextModel.from_pretrained(self.args.pretrained_model_name_or_path, subfolder="text_encoder")
+         self.noise_scheduler = DDPMScheduler.from_pretrained(args.pretrained_model_name_or_path, subfolder="scheduler")
+-        self.noise_scheduler.set_timesteps(1, device="cuda")
++        self.noise_scheduler.set_timesteps(1, device=os.environ.get("SR_DEVICE", "mps"))
+         self.vae = AutoencoderKL.from_pretrained(self.args.pretrained_model_name_or_path, subfolder="vae")
+         self.unet = UNet2DConditionModel.from_pretrained(self.args.pretrained_model_name_or_path, subfolder="unet")
+ 
+@@ -473,11 +473,11 @@ class OSEDiff_inference_time(torch.nn.Module):
+             self.vae = self.vae.merge_and_unload()
+             self.unet = self.unet.merge_and_unload()
+ 
+-        self.unet.to("cuda", dtype=self.weight_dtype)
+-        self.vae.to("cuda", dtype=self.weight_dtype)
+-        self.text_encoder.to("cuda", dtype=self.weight_dtype)
+-        self.timesteps = torch.tensor([999], device="cuda").long() 
+-        self.noise_scheduler.alphas_cumprod = self.noise_scheduler.alphas_cumprod.cuda()
++        self.unet.to(os.environ.get("SR_DEVICE", "mps"), dtype=self.weight_dtype)
++        self.vae.to(os.environ.get("SR_DEVICE", "mps"), dtype=self.weight_dtype)
++        self.text_encoder.to(os.environ.get("SR_DEVICE", "mps"), dtype=self.weight_dtype)
++        self.timesteps = torch.tensor([999], device=os.environ.get("SR_DEVICE", "mps")).long() 
++        self.noise_scheduler.alphas_cumprod = self.noise_scheduler.alphas_cumprod.to(os.environ.get("SR_DEVICE", "mps"))
+ 
+         
+ 
+diff --git a/ram/models/utils.py b/ram/models/utils.py
+index 292d161..6e46e62 100644
+--- a/ram/models/utils.py
++++ b/ram/models/utils.py
+@@ -129,7 +129,7 @@ class GroupWiseLinear(nn.Module):
+ 
+ def init_tokenizer():
+     # tokenizer = BertTokenizer.from_pretrained('bert-base-uncased')
+-    tokenizer = BertTokenizer.from_pretrained('/home/notebook/data/group/LowLevelLLM/LLM/bert-base-uncased', local_files_only=True)
++    tokenizer = BertTokenizer.from_pretrained(os.path.expanduser(os.environ.get('BERT_BASE_UNCASED', '~/models/diffusion-sr/hf/bert-base-uncased')), local_files_only=True)
+     tokenizer.add_special_tokens({'bos_token': '[DEC]'})
+     tokenizer.add_special_tokens({'additional_special_tokens': ['[ENC]']})
+     tokenizer.enc_token_id = tokenizer.additional_special_tokens_ids[0]

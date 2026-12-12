@@ -113,6 +113,85 @@ ai-view:
 	@echo "AI viewer: http://127.0.0.1:$(or $(VIEW_PORT),8765)/  (Ctrl-C to stop)"
 	python3 tools/ai-viewer/serve.py $(if $(LOG),--log "$(LOG)",--dir .run/ai-logs) --port $(or $(VIEW_PORT),8765)
 
+## upscale-inventory: (re)scan the game bitmaps and rebuild the category manifest (.run/upscale/)
+.PHONY: upscale-inventory
+upscale-inventory:
+	python3 tools/upscale/inventory.py
+	python3 tools/upscale/categories.py
+
+## upscale-playground: compare models per texture and pick one per category (UP_PORT=8766)
+.PHONY: upscale-playground
+upscale-playground:
+	@[ -f .run/upscale/categories.json ] || python3 tools/upscale/categories.py
+	tools/upscale/python.sh tools/upscale/playground/serve.py --port $(or $(UP_PORT),8766)
+
+## upscale-sample: run one model on the 3D/terrain sample (no GUI), verify, rebuild the page (MODEL=lanczos)
+.PHONY: upscale-sample
+upscale-sample:
+	@[ -f .run/upscale/sample/paths.txt ] || python3 tools/upscale/sample.py
+	nice -n 10 tools/upscale/python.sh tools/upscale/pipeline.py --model $(or $(MODEL),lanczos) \
+		--paths-file .run/upscale/sample/paths.txt --out .run/upscale/sample/$(or $(MODEL),lanczos)-x4
+	-tools/upscale/python.sh tools/upscale/verify.py .run/upscale/sample/*-x4 --paths-file .run/upscale/sample/paths.txt --json .run/upscale/sample/verify.json
+	tools/upscale/python.sh tools/upscale/compare.py .run/upscale/sample
+
+## upscale-models: list the model registry and which weights are on disk
+.PHONY: upscale-models
+upscale-models:
+	python3 tools/upscale/models.py
+
+## upscale-fetch: DOWNLOAD model weights into ~/models/esrgan (MODELS="RealESRGAN_x4plus ...")
+.PHONY: upscale-fetch
+upscale-fetch:
+	tools/upscale/fetch-models.sh $(MODELS)
+
+## upscale-audit: plan the full run and prove coverage (no backend runs)
+.PHONY: upscale-audit
+upscale-audit:
+	tools/upscale/python.sh tools/upscale/audit.py plan --json .run/upscale/audit-plan.json
+
+## upscale-run: full run with the models in tools/upscale/choices.json into .run/upscale/hd
+.PHONY: upscale-run
+upscale-run:
+	nice -n 10 tools/upscale/python.sh tools/upscale/fullrun.py $(UPSCALE_ARGS)
+
+## upscale-check: after a run, every expected output exists and passes verify.py (HD=.run/upscale/hd)
+.PHONY: upscale-check
+upscale-check:
+	tools/upscale/python.sh tools/upscale/audit.py check --out $(or $(HD),.run/upscale/hd) --json .run/upscale/audit-check.json
+
+## upscale-stage: copy each category's outputs to .run/upscale/staged/<category>/ (no git)
+.PHONY: upscale-stage
+upscale-stage:
+	python3 tools/upscale/stage.py --hd $(or $(HD),.run/upscale/hd)
+
+## upscale-hook-test: hidden runs with MACH_HD_TEXTURES unset and set (HD=.run/upscale/hd)
+.PHONY: upscale-hook-test
+upscale-hook-test: build-release | $(ASSET_DIR)
+	tools/upscale/hook-test.sh $(or $(HD),.run/upscale/hd)
+
+## hd: build the HD texture folder the game loads by default (machines-game-data/hd) from
+##     your own game files: models from tools/upscale/picks.json + choices.json (HD_ARGS=--strict ...)
+.PHONY: hd
+hd:
+	@tools/upscale/python.sh --which >/dev/null 2>&1 && tools/upscale/python.sh -c 'import torch, spandrel' 2>/dev/null || \
+		{ echo "No upscale Python env yet: run 'make upscale-setup' first" >&2; exit 1; }
+	nice -n 10 tools/upscale/python.sh tools/upscale/export_hd.py $(HD_ARGS)
+
+## upscale-setup: create tools/upscale/.venv (torch + spandrel; downloads ~1 GB)
+.PHONY: upscale-setup
+upscale-setup:
+	tools/upscale/setup-venv.sh
+
+## run-original: like run, with the original textures even when machines-game-data/hd exists
+.PHONY: run-original
+run-original: build-release | $(ASSET_DIR)
+	cd "$(ASSET_DIR)" && MACH_ROOT="$(ASSET_DIR)" MACH_HD_TEXTURES=off "$(RELEASE_BIN)" $(WIN)
+
+## run-hd: like run, with the upscaled textures (HD=.run/upscale/hd)
+.PHONY: run-hd
+run-hd: build-release | $(ASSET_DIR)
+	cd "$(ASSET_DIR)" && MACH_ROOT="$(ASSET_DIR)" MACH_HD_TEXTURES="$(abspath $(or $(HD),.run/upscale/hd))" "$(RELEASE_BIN)" $(WIN)
+
 ## ai-eval: play hidden AI-vs-AI matches in parallel and compare the tiers (see scripts/ai-eval.py)
 .PHONY: ai-eval
 ai-eval: build-release | $(ASSET_DIR)

@@ -1,0 +1,550 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Upscale Playground</title>
+<style>
+:root {
+  --bg: #0e1116; --panel: #151a21; --panel-2: #1b2129; --line: #29313c; --line-2: #36404d;
+  --text: #d6dce4; --muted: #8792a2; --faint: #5b6574; --accent: #7aa7ff;
+  --ok: #4cc38a; --warn: #e8b04a; --bad: #f0645a; --chk1: #2a2f37; --chk2: #20242a;
+  --radius: 6px;
+}
+@media (prefers-color-scheme: light) {
+  :root { --bg: #f4f5f7; --panel: #ffffff; --panel-2: #eef0f3; --line: #d9dde3; --line-2: #c5cbd3;
+    --text: #1d2228; --muted: #5d6673; --faint: #8b94a1; --accent: #2f6fe0; --ok: #1e8a55;
+    --warn: #a86d00; --bad: #c63b32; --chk1: #ffffff; --chk2: #d9d9d9; }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+details > summary { cursor: pointer; font-weight: 600; margin: 10px 0 6px; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--text); font: 13px/1.35 system-ui, -apple-system, sans-serif;
+  display: grid; grid-template-columns: var(--left-w, 440px) 6px minmax(0, 1fr) 280px; grid-template-rows: auto minmax(0, 1fr);
+  height: 100vh; overflow: hidden; }
+button, select, input { font: inherit; color: inherit; }
+select, input[type=text], button { background: var(--panel-2); border: 1px solid var(--line-2);
+  border-radius: var(--radius); padding: 3px 6px; }
+button { cursor: pointer; } button:hover { border-color: var(--accent); }
+button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.muted { color: var(--muted); } .small { font-size: 11px; } .bad { color: var(--bad); } .ok { color: var(--ok); }
+.warn { color: var(--warn); }
+#top { grid-column: 1 / -1; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 6px 10px;
+  background: var(--panel); border-bottom: 1px solid var(--line); }
+#top h1 { font-size: 14px; margin: 0 8px 0 0; }
+#top .grp { display: flex; gap: 4px; align-items: center; }
+#left, #right { background: var(--panel); overflow: auto; padding: 8px; }
+#left { display: flex; flex-direction: column; gap: 6px; }
+#grip { cursor: col-resize; background: var(--line); }
+#grip:hover, #grip.drag { background: var(--accent); }
+#right { border-left: 1px solid var(--line); }
+#list { overflow: auto; flex: 1; border-top: 1px solid var(--line); }
+#list div { padding: 3px 4px; border-bottom: 1px solid var(--line); cursor: pointer; display: flex; gap: 6px; }
+#list div:hover { background: var(--panel-2); } #list div.sel { background: var(--accent); color: #fff; }
+#list .leaf { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#main { overflow: auto; padding: 10px; }
+#info { margin-bottom: 8px; } #info code { font-size: 12px; }
+.row { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; }
+figure { margin: 0; } figcaption { font-size: 11px; color: var(--muted); max-width: 520px; margin-top: 3px; }
+.chk { display: inline-block; line-height: 0; background-color: var(--chk1);
+  background-image: linear-gradient(45deg, var(--chk2) 25%, transparent 25%), linear-gradient(-45deg, var(--chk2) 25%, transparent 25%),
+  linear-gradient(45deg, transparent 75%, var(--chk2) 75%), linear-gradient(-45deg, transparent 75%, var(--chk2) 75%);
+  background-size: 16px 16px; background-position: 0 0, 0 8px, 8px -8px, -8px 0; }
+canvas { image-rendering: pixelated; display: block; }
+.slider { position: relative; display: inline-block; line-height: 0; }
+.slider canvas.b { position: absolute; left: 0; top: 0; }
+.tile { display: grid; grid-template-columns: repeat(3, auto); gap: 0; line-height: 0; }
+table.sets { border-collapse: collapse; } table.sets td, table.sets th { padding: 4px; vertical-align: top; text-align: left; }
+#right h2 { font-size: 13px; margin: 10px 0 6px; } #right h2:first-child { margin-top: 0; }
+.cat { display: grid; grid-template-columns: 74px 1fr; gap: 4px; align-items: center; margin-bottom: 4px; }
+.cat.cur label { color: var(--accent); font-weight: 600; }
+.cat select { width: 100%; }
+.models div { margin-bottom: 6px; }
+pre#runlog { white-space: pre-wrap; font-size: 11px; max-height: 200px; overflow: auto; background: var(--panel-2);
+  padding: 6px; border-radius: var(--radius); }
+figure.pickable { cursor: pointer; border: 2px solid transparent; border-radius: var(--radius); padding: 2px; }
+figure.pickable:hover { border-color: var(--line-2); }
+figure.focus { border-style: dashed; border-color: var(--accent); }
+figure.picked { border-style: solid; border-color: var(--ok); }
+figure.picked figcaption { color: var(--ok); font-weight: 600; }
+.key { display: inline-block; min-width: 14px; text-align: center; font-size: 10px; font-weight: 700; border-radius: 3px;
+  background: var(--panel-2); border: 1px solid var(--line-2); margin-right: 4px; color: var(--text); }
+#pickbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; padding: 6px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+#pickbar input[type=text] { flex: 1; min-width: 140px; }
+#pickcur.ok { color: var(--ok); font-weight: 600; }
+#list .pk { font-size: 10px; color: var(--ok); max-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#list .pk.none { color: var(--bad); } #list .pk.original { color: var(--warn); }
+.prog { display: grid; grid-template-columns: 74px 64px 1fr; gap: 4px; font-size: 11px; margin-bottom: 2px; }
+.prog .bar { height: 6px; background: var(--panel-2); border-radius: 3px; overflow: hidden; align-self: center; }
+.prog .bar i { display: block; height: 100%; background: var(--ok); }
+.pill { font-size: 10px; padding: 0 4px; border-radius: 8px; border: 1px solid var(--line-2); color: var(--muted); }
+@media (max-width: 900px) { #grip { display: none; } body { grid-template-columns: 1fr; grid-template-rows: auto auto 1fr auto; overflow: auto; height: auto; }
+  #left, #right { max-height: 50vh; } }
+</style>
+</head>
+<body>
+<div id="top">
+  <h1>Upscale playground</h1>
+  <div class="grp" id="views"></div>
+  <div class="grp"><span class="muted">zoom</span><select id="zoom"><option>0.25</option><option>0.5</option><option selected>1</option><option>2</option><option>3</option><option>4</option><option>8</option></select></div>
+  <div class="grp"><span class="muted">show</span><select id="alpha"><option value="comp">composite</option><option value="alpha">alpha only</option><option value="rgb">colour, alpha ignored</option></select></div>
+  <div class="grp" id="slidersel" hidden><span class="muted">A</span><select id="sa"></select><span class="muted">B</span><select id="sb"></select></div>
+  <div class="grp" id="tilesel" hidden><span class="muted">tile</span><select id="ts"></select></div>
+  <span class="muted small" id="status"></span>
+</div>
+<div id="left">
+  <input type="text" id="q" placeholder="search path (e.g. agn, sand, ex0)">
+  <div class="row" style="gap:4px">
+    <select id="fcat"><option value="">all categories</option></select>
+    <select id="fplanet"><option value="">all planets</option></select>
+  </div>
+  <div class="row small" style="gap:8px">
+    <label><input type="checkbox" id="frace"> race sets</label>
+    <label><input type="checkbox" id="fseq"> sequences</label>
+    <label><input type="checkbox" id="fout"> with outputs</label>
+    <label><input type="checkbox" id="fpick"> unpicked</label>
+    <label title="GUI, cursors and fonts are not upscaled (phase 3); shown only for reference"><input type="checkbox" id="fdef"> deferred 2D</label>
+  </div>
+  <div class="muted small" id="count"></div>
+  <div id="list"></div>
+</div>
+<div id="grip" title="drag to resize; double-click to reset"></div>
+<div id="main"><div id="info" class="muted">Pick a texture on the left.</div>
+  <div id="pickbar" hidden>
+    <b>Best:</b> <span id="pickcur" class="muted">not picked</span>
+    <button id="pkorig" title="keep the original bitmap (key 0)"><span class="key">0</span>keep original</button>
+    <button id="pknone" title="no model is good enough (key X)"><span class="key">X</span>none good</button>
+    <button id="pkclear" title="remove the pick (Backspace)"><span class="key">&#9003;</span>clear</button>
+    <input type="text" id="pknote" placeholder="note (optional)">
+    <label class="small"><input type="checkbox" id="pkadv"> next after pick</label>
+    <div class="small muted" id="pkhelp" style="flex-basis:100%"></div>
+    <details class="small" id="pkwhere" style="flex-basis:100%"><summary></summary><div id="pkwherelist"></div></details>
+  </div>
+  <div id="view"></div></div>
+<div id="right">
+  <h2>Model per category</h2>
+  <div id="cats"></div>
+  <button id="save">Save choices</button> <span id="saved" class="small muted"></span>
+  <h2>Per-texture picks</h2>
+  <div id="progress"></div>
+  <details><summary>Upscale this texture now</summary>
+  <div class="row" style="gap:4px"><select id="runmodel"></select><button id="runbtn">Run</button></div>
+  <div class="muted small">Runs the texture plus its race set or animation sequence into .run/upscale/playground/. Models need their weights first (fetch-models.sh).</div>
+  <pre id="runlog" hidden></pre>
+  </details>
+  <details><summary>Models</summary>
+  <div class="models small" id="models"></div>
+  </details>
+</div>
+<script>
+"use strict";
+// Draggable sidebar width, remembered per browser.
+(function () {
+  const root = document.documentElement, KEY = "upscale.leftW";
+  try { const w = localStorage.getItem(KEY); if (w) root.style.setProperty("--left-w", w + "px"); } catch (e) {}
+  window.addEventListener("DOMContentLoaded", () => {
+    const g = document.getElementById("grip"); if (!g) return;
+    g.addEventListener("mousedown", (e) => {
+      e.preventDefault(); g.classList.add("drag");
+      const move = (ev) => { const w = Math.max(200, Math.min(window.innerWidth * 0.7, ev.clientX)); root.style.setProperty("--left-w", w + "px"); try { localStorage.setItem(KEY, Math.round(w)); } catch (e) {} };
+      const up = () => { g.classList.remove("drag"); window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up); };
+      window.addEventListener("mousemove", move); window.addEventListener("mouseup", up);
+    });
+    g.addEventListener("dblclick", () => { root.style.removeProperty("--left-w"); try { localStorage.removeItem(KEY); } catch (e) {} });
+  });
+})();
+const $ = (id) => document.getElementById(id);
+const VIEWS = [["compare", "Side by side"], ["slider", "Slider"], ["tile", "Tiled 3x3"], ["race", "Race set"], ["seq", "Sequence"]];
+let T = [], ENT = [], byPath = {}, RUNS = [], MODELS = [], CH = null, META = null, cur = null, view = "compare", SCALE = 4;
+let PK = { picks: {}, summary: {}, special: {} }, MODEL_NAMES = new Set(), SHOWN = [], focusIdx = 0, rowOf = new Map();
+
+async function getJSON(u, opt) { const r = await fetch(u, opt); const j = await r.json(); if (!r.ok) throw new Error(j.error || r.status); return j; }
+
+// An entry stands for its identical copies (t.members, itself included): any member's output is the picture's output.
+function membersOf(t) { return t.members || [t]; }
+function memberIn(t, run) { return run ? membersOf(t).find(m => run.sources[m.path]) || null : null; }
+function runsFor(t) { return t ? RUNS.filter(r => memberIn(t, r)) : []; }
+function srcUrl(t, rid) {
+  if (rid === "orig") return "/img/orig/" + t.path;
+  const m = memberIn(t, RUNS.find(x => x.id === rid)) || t;
+  return "/img/run/" + encodeURIComponent(rid) + "/" + m.out;
+}
+function verifyOf(t, run) { const m = memberIn(t, run); return m && run.verify ? run.verify[m.path] : undefined; }
+function planetOf(m) { return m.planet || m.path.split("/").slice(0, -1).join("/").replace(/^models\//, ""); }
+function planetsOf(t) { return [...new Set(membersOf(t).map(planetOf))]; }
+function isNC(name) { const m = MODELS.find(x => x.name === name || (name || "").startsWith(x.name + "-x")); return !!(m && m.non_commercial); }
+const NC = " [NON-COMMERCIAL licence]";
+function srcLabel(rid) { if (rid === "orig") return "original"; const r = RUNS.find(x => x.id === rid); return r ? r.label + (isNC(r.label) ? NC : "") + " (" + r.id.split(":")[0] + ")" : rid; }
+
+// Registry model a run's output came from (pickable), or null (vtsr trees, mixed hd roots).
+function modelOfRun(rid) {
+  const r = RUNS.find(x => x.id === rid); if (!r) return null;
+  if (MODEL_NAMES.has(r.label)) return r.label;
+  return r.models.length === 1 && MODEL_NAMES.has(r.models[0]) ? r.models[0] : null;
+}
+function pickOf(t) { return t && PK.picks[t.path] ? PK.picks[t.path].model : null; }
+// Compare-view tiles that can be picked, in screen order: [{rid, model}]
+function pickables(t) {
+  const seen = new Set(), out = [];
+  for (const r of runsFor(t)) { const m = modelOfRun(r.id); if (m && !seen.has(m)) { seen.add(m); out.push({ rid: r.id, model: m }); } }
+  return out;
+}
+const imgCache = new Map();
+function loadImg(url) {
+  if (!imgCache.has(url)) imgCache.set(url, new Promise((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = bad; i.src = url; }));
+  return imgCache.get(url);
+}
+// Pixel-exact canvas: native resolution, CSS-scaled with nearest neighbour. mult = screen px per source px.
+async function canvasFor(url, mult, cls) {
+  const img = await loadImg(url);
+  const c = document.createElement("canvas"); c.width = img.width; c.height = img.height;
+  if (cls) c.className = cls;
+  const g = c.getContext("2d"); g.imageSmoothingEnabled = false; g.drawImage(img, 0, 0);
+  const mode = $("alpha").value;
+  if (mode !== "comp") {
+    const d = g.getImageData(0, 0, c.width, c.height), p = d.data;
+    for (let i = 0; i < p.length; i += 4) {
+      if (mode === "alpha") { p[i] = p[i + 1] = p[i + 2] = p[i + 3]; }
+      p[i + 3] = 255;
+    }
+    g.putImageData(d, 0, 0);
+  }
+  c.style.width = img.width * mult + "px"; c.style.height = img.height * mult + "px";
+  if (mult < 1) c.style.imageRendering = "auto"; // shrinking: average pixels instead of dropping them
+  return c;
+}
+function zoom() { return +$("zoom").value; }
+function multFor(rid) { return rid === "orig" ? zoom() * SCALE : zoom(); }
+
+async function figure(t, rid, extra) {
+  const f = document.createElement("figure"), w = document.createElement("span"); w.className = "chk";
+  try { w.appendChild(await canvasFor(srcUrl(t, rid), multFor(rid))); } catch (e) { w.textContent = "missing"; }
+  f.appendChild(w);
+  const cap = document.createElement("figcaption");
+  let txt = srcLabel(rid);
+  const run = RUNS.find(x => x.id === rid);
+  const vf = run ? verifyOf(t, run) : undefined;
+  if (vf) txt += vf.length ? "  FAIL " + vf.join(", ") : "  verify ok";
+  cap.textContent = (extra ? extra + " - " : "") + txt;
+  if (vf && vf.length) cap.className = "bad";
+  f.appendChild(cap);
+  return f;
+}
+
+function info(t) {
+  const runs = runsFor(t);
+  const ev = (t.evidence || []).slice(0, 4).join("; ");
+  $("info").innerHTML = "";
+  const h = document.createElement("div");
+  h.innerHTML = `<code></code> <span class="pill"></span> ${t.w}x${t.h} -> ${t.w * SCALE}x${t.h * SCALE}, ${t.bpp}-bit, alpha: ${t.alpha}` +
+    (t.tileable ? ", tileable" : "") + (t.kept ? ' <span class="warn">kept original (<= min_size): never upscaled</span>' : "") +
+    (t.status === "deferred" ? ' <span class="warn">deferred 2D (phase 3)</span>' : "") +
+    `<div class="small muted"></div>`;
+  h.querySelector("code").textContent = t.path;
+  h.querySelector(".pill").textContent = t.category + (t.usage && t.usage.length > 1 ? " (" + t.usage.join("+") + ")" : "");
+  h.querySelector("div").textContent = (t.race_set ? "race set " + t.race_set + ". " : "") + (t.sequence ? "sequence " + t.sequence + " #" + t.seq_index + ". " : "") +
+    (ev ? "used by: " + ev : "") + "  outputs: " + (runs.length ? runs.map(r => r.label).join(", ") : "none yet");
+  $("info").appendChild(h);
+  const ms = membersOf(t);
+  if (ms.length > 1) {
+    const ps = planetsOf(t), d = document.createElement("details");
+    d.className = "small"; d.open = ms.length <= 12;
+    const sm = document.createElement("summary"); sm.className = "ok";
+    sm.textContent = `Identical on ${ps.length} ${ps.length === 1 ? "directory" : "planets"} (${ms.length} files): same picture, one output used for all. A pick applies to every copy.`;
+    const ul = document.createElement("div"); ul.className = "muted"; ul.style.columns = "2 260px";
+    for (const m of ms) { const c = document.createElement("code"); c.style.display = "block"; c.textContent = m.path; ul.appendChild(c); }
+    d.append(sm, ul);
+    const why = document.createElement("div"); why.className = "muted";
+    why.textContent = "Identical = the sources the engine decodes (for _bt: the _bc colour and _ba alpha maps) are byte-identical, with the same transparency class and tiling. Files are not changed.";
+    d.appendChild(why);
+    $("info").appendChild(d);
+  }
+}
+
+function pickbar() {
+  const t = cur, bar = $("pickbar");
+  bar.hidden = !t || t.status !== "loaded";
+  if (bar.hidden) return;
+  const p = PK.picks[t.path], el = $("pickcur");
+  el.textContent = p ? (p.model + (PK.special[p.model] ? " (" + PK.special[p.model] + ")" : "") + (p.note ? ' - "' + p.note + '"' : "")) : "not picked";
+  el.className = p ? "ok" : "muted";
+  const g = t.group && t.group.length > 1 ? t.group.length : 0, c = membersOf(t).length;
+  $("pkhelp").textContent = (g ? `A pick applies to ${g} files (` + [c > 1 ? `${c} identical copies` : "", t.race_set || t.sequence ? "race set/sequence" : ""].filter(Boolean).join(" + ") + "). " : "") +
+    "↑↓ texture · ←→ model · Enter/1-9 pick (again to unpick) · 0 original · X none good" +
+    (t.kept ? " This texture is kept original by size anyway." : "");
+  // Every file this pick writes to, grouped by folder, with each file's current pick.
+  const files = (t.group && t.group.length ? t.group : [t.path]).slice().sort();
+  const byDir = new Map();
+  for (const f of files) { const d = f.split("/").slice(0, -1).join("/"); if (!byDir.has(d)) byDir.set(d, []); byDir.get(d).push(f); }
+  $("pkwhere").querySelector("summary").textContent = `Where this pick goes: ${files.length} file${files.length === 1 ? "" : "s"} in ${byDir.size} folder${byDir.size === 1 ? "" : "s"}`;
+  const list = $("pkwherelist"); list.innerHTML = "";
+  for (const [d, fs] of byDir) {
+    const h = document.createElement("div"); h.style.marginTop = "4px"; h.innerHTML = "<b></b>"; h.firstChild.textContent = d + "/"; list.appendChild(h);
+    for (const f of fs) {
+      const row = document.createElement("div"); row.style.paddingLeft = "12px";
+      const pk = PK.picks[f], leaf = f.split("/").pop();
+      row.innerHTML = '<code></code> <span class="muted"></span>';
+      row.firstChild.textContent = leaf + " → " + leaf.replace(/\.bmp$/i, ".png");
+      row.lastChild.textContent = pk ? "(" + pk.model + ")" : "(not picked)";
+      list.appendChild(row);
+    }
+  }
+}
+
+async function setPick(model) {
+  const t = cur; if (!t || t.status !== "loaded") return;
+  if (model && model === pickOf(t)) model = null; // picking the current pick again deselects it
+  try {
+    PK = await getJSON("/api/picks", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: t.path, model, note: model ? $("pknote").value : "" }) });
+    $("pknote").value = "";
+    $("status").textContent = model ? `picked ${model} for ${t.path.split("/").pop()}` + (t.group && t.group.length > 1 ? ` (+${t.group.length - 1} group members and identical copies)` : "") : "pick cleared (whole group)";
+  } catch (e) { $("status").textContent = "pick failed: " + e.message; return; }
+  progress(); refreshListPicks();
+  let adv = false; try { adv = $("pkadv").checked; } catch (e) {}
+  if (model && adv) { nextUnpicked(t); } else { pickbar(); render(); }
+}
+
+function progress() {
+  const box = $("progress"); box.innerHTML = "";
+  for (const c of META.run_categories) {
+    const s = PK.summary[c] || { picked: 0, total: 0, wins: {} };
+    const d = document.createElement("div"); d.className = "prog";
+    const pct = s.total ? 100 * s.picked / s.total : 0;
+    const pp = s.pictures ? s.pictures_picked : s.picked, pt = s.pictures || s.total, ppct = pt ? 100 * pp / pt : 0;
+    d.innerHTML = `<span></span><span class="muted">${pp}/${pt}</span><span class="bar"><i style="width:${ppct.toFixed(1)}%"></i></span>`;
+    d.firstChild.textContent = c;
+    d.children[1].title = `${pp}/${pt} distinct pictures, ${s.picked}/${s.total} files (identical copies share one pick)`;
+    const w = Object.entries(s.wins || {}).map(([m, n]) => `${m} ${n}`).join(", ");
+    d.title = w || "no picks yet";
+    box.appendChild(d);
+    if (w) { const x = document.createElement("div"); x.className = "small muted"; x.style.margin = "0 0 4px 74px"; x.textContent = w; box.appendChild(x); }
+  }
+}
+
+function members(t, key) { return T.filter(x => x[key] && x[key] === t[key]).sort((a, b) => a.path < b.path ? -1 : 1); }
+
+async function render() {
+  const t = cur, v = $("view");
+  $("slidersel").hidden = view !== "slider"; $("tilesel").hidden = view !== "tile";
+  if (!t) return;
+  info(t); pickbar();
+  const rids = ["orig", ...runsFor(t).map(r => r.id)];
+  for (const sel of [$("sa"), $("sb"), $("ts")]) {
+    const keep = sel.value;
+    sel.innerHTML = rids.map(r => `<option value="${r}">${srcLabel(r).replace(/</g, "")}</option>`).join("");
+    if (rids.includes(keep)) sel.value = keep;
+  }
+  if (!rids.includes($("sb").value) || $("sb").value === $("sa").value) $("sb").value = rids[rids.length - 1];
+  v.innerHTML = "";
+  if (view === "compare") {
+    const row = document.createElement("div"); row.className = "row";
+    const pk = pickables(t), pick = pickOf(t);
+    SHOWN = pk; if (focusIdx >= pk.length) focusIdx = Math.max(0, pk.length - 1);
+    for (const r of rids) {
+      const pi = pk.findIndex(x => x.rid === r);
+      const f = await figure(t, r);
+      if (t !== cur) return; // selection moved on while images loaded
+      if (t.status === "loaded" && (r === "orig" || pi >= 0)) {
+        const model = r === "orig" ? "original" : pk[pi].model;
+        f.classList.add("pickable"); f.dataset.model = model;
+        if (pick === model) f.classList.add("picked");
+        if (pi >= 0 && pi === focusIdx) f.classList.add("focus");
+        const k = document.createElement("span"); k.className = "key"; k.textContent = r === "orig" ? "0" : (pi < 9 ? String(pi + 1) : "");
+        if (k.textContent) f.querySelector("figcaption").prepend(k);
+        f.title = "click to mark as the best option for this texture" + (t.group && t.group.length > 1 ? ` (and its ${t.group.length - 1} group members)` : "");
+        f.onclick = () => setPick(model);
+      }
+      row.appendChild(f);
+    }
+    v.appendChild(row);
+  } else if (view === "slider") {
+    const a = $("sa").value, b = $("sb").value;
+    const box = document.createElement("div"); box.className = "slider chk";
+    const ca = await canvasFor(srcUrl(t, a), multFor(a)), cb = await canvasFor(srcUrl(t, b), multFor(b), "b");
+    box.appendChild(ca); box.appendChild(cb);
+    const rng = document.createElement("input"); rng.type = "range"; rng.min = 0; rng.max = 100; rng.value = 50;
+    rng.style.width = ca.style.width; rng.style.display = "block";
+    const set = () => { cb.style.clipPath = `inset(0 0 0 ${rng.value}%)`; };
+    rng.oninput = set; set();
+    const cap = document.createElement("div"); cap.className = "small muted"; cap.textContent = `left: ${srcLabel(a)} | right: ${srcLabel(b)} (drag)`;
+    v.append(box, rng, cap);
+  } else if (view === "tile") {
+    const r = $("ts").value, g = document.createElement("div"); g.className = "tile";
+    for (let i = 0; i < 9; i++) g.appendChild(await canvasFor(srcUrl(t, r), multFor(r)));
+    const w = document.createElement("span"); w.className = "chk"; w.appendChild(g);
+    const cap = document.createElement("div"); cap.className = "small muted";
+    cap.textContent = `${srcLabel(r)} tiled 3x3: seams show where wrap-around does not continue` + (t.tileable ? "" : " (inventory did not detect this texture as tileable)");
+    v.append(w, cap);
+  } else if (view === "race" || view === "seq") {
+    const key = view === "race" ? "race_set" : "sequence";
+    const ms = t[key] ? members(t, key) : [];
+    if (!ms.length) { v.innerHTML = `<div class="muted">This texture is not part of a ${view === "race" ? "logos.dat race set" : "numbered sequence"}.</div>`; return; }
+    const cols = ["orig", ...RUNS.filter(r => ms.some(m => memberIn(m, r))).map(r => r.id)];
+    const tb = document.createElement("table"); tb.className = "sets";
+    tb.innerHTML = "<tr><th></th>" + cols.map(c => `<th class="small">${srcLabel(c)}</th>`).join("") + "</tr>";
+    const lim = view === "seq" ? 32 : 4;
+    for (const m of ms.slice(0, lim)) {
+      const tr = document.createElement("tr");
+      const th = document.createElement("td"); th.className = "small muted"; th.textContent = m.path.split("/").pop(); tr.appendChild(th);
+      for (const c of cols) { const td = document.createElement("td"); if (c === "orig" || memberIn(m, RUNS.find(r => r.id === c))) td.appendChild(await figure(m, c, "")); tr.appendChild(td); }
+      tb.appendChild(tr);
+    }
+    v.appendChild(tb);
+    if (view === "race") v.insertAdjacentHTML("beforeend", '<div class="small muted">Rows: red, blue, green, yellow (logos.dat variants 1-4). All four must look like the same object.</div>');
+  }
+}
+
+function filtered() {
+  const q = $("q").value.trim().toLowerCase(), c = $("fcat").value, p = $("fplanet").value;
+  const race = $("frace").checked, seq = $("fseq").checked, out = $("fout").checked, def = $("fdef").checked, unp = $("fpick").checked;
+  return ENT.filter(t => (def ? t.status === "deferred" : t.status !== "deferred") && (!q || membersOf(t).some(m => m.path.includes(q))) &&
+    (!c || membersOf(t).some(m => m.category === c)) && (!p || membersOf(t).some(m => m.planet === p)) && (!race || t.race_set) && (!seq || t.sequence) && (!out || runsFor(t).length) && (!unp || !pickOf(t)));
+}
+const LIST_MAX = 4000;
+let LISTED = [];
+function list() {
+  const xs = filtered();
+  LISTED = xs.slice(0, LIST_MAX);
+  const files = xs.reduce((n, t) => n + membersOf(t).length, 0);
+  $("count").textContent = `${xs.length} distinct pictures, ${files} files (identical copies grouped)` + (xs.length > LIST_MAX ? ` (first ${LIST_MAX} shown)` : "");
+  const L = $("list"); L.innerHTML = ""; rowOf = new Map();
+  for (const t of LISTED) {
+    const d = document.createElement("div"); if (cur && cur.path === t.path) d.className = "sel";
+    const n = runsFor(t).length;
+    d.innerHTML = `<span class="leaf"></span><span class="pk"></span><span class="small muted">${t.w}x${t.h}</span><span class="pill"></span>`;
+    const ms = membersOf(t), leafEl = d.querySelector(".leaf");
+    if (ms.length > 1) {
+      const ps = planetsOf(t), leaf = t.path.split("/").pop().replace(/\.bmp$/, "");
+      leafEl.textContent = `${leaf} · ${ps.length > 1 ? ps.length + " planets" : ms.length + " copies"}: ${ps.slice(0, 4).join(", ")}${ps.length > 4 ? ", …" : ""}`;
+      leafEl.title = `identical on ${ps.length} planets (${ms.length} files): same picture, one output used for all\n` + ms.map(m => m.path).join("\n");
+    } else leafEl.textContent = t.path.replace(/^models\/(texture4\/|planet\/)/, "");
+    d.querySelector(".pill").textContent = t.category + (n ? " " + n : "");
+    d.title = t.path;
+    d.onclick = () => select(t);
+    rowOf.set(t.path, d);
+    L.appendChild(d);
+  }
+  refreshListPicks();
+}
+function refreshListPicks() {
+  for (const [path, d] of rowOf) {
+    const m = PK.picks[path] ? PK.picks[path].model : "", el = d.querySelector(".pk");
+    el.textContent = m; el.title = m; el.className = "pk" + (m === "none" || m === "original" ? " " + m : "");
+  }
+}
+function select(t) {
+  if (cur && rowOf.has(cur.path)) rowOf.get(cur.path).classList.remove("sel");
+  cur = t; focusIdx = 0;
+  const d = rowOf.get(t.path); if (d) { d.classList.add("sel"); d.scrollIntoView({ block: "nearest" }); }
+  try { localStorage.setItem("pg.cur", t.path); } catch (e) {}
+  cats(); render();
+}
+function move(dir) {
+  if (!LISTED.length) return;
+  const i = cur ? LISTED.findIndex(x => x.path === cur.path) : -1;
+  const j = i < 0 ? 0 : Math.max(0, Math.min(LISTED.length - 1, i + dir));
+  if (j !== i) select(LISTED[j]); else { pickbar(); render(); }
+}
+// After a pick: go to the next row BELOW the one just picked that has no pick yet. A pick can cover
+// later rows too (sequences, race sets, identical copies), so plain "next row" could land on one
+// that is already picked. Never jumps back up; stays put if nothing unpicked is left below.
+function nextUnpicked(from) {
+  let i = LISTED.findIndex(x => x.path === from.path);
+  if (i < 0) i = LISTED.findIndex(x => ENT.indexOf(x) > ENT.indexOf(from)) - 1;
+  for (let j = i + 1; j < LISTED.length; j++) if (!pickOf(LISTED[j])) return select(LISTED[j]);
+  $("status").textContent += " · nothing unpicked below";
+  pickbar(); render();
+}
+function cycleSelect(sel, dir) {
+  const n = sel.options.length; if (!n) return;
+  sel.selectedIndex = (sel.selectedIndex + dir + n) % n; render();
+}
+function onKey(e) {
+  const tag = (e.target && e.target.tagName) || "";
+  if (tag === "INPUT" && e.target.type === "text" || tag === "TEXTAREA" || tag === "SELECT" || e.target.isContentEditable) return;
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const k = e.key;
+  if (k === "ArrowDown" || k === "ArrowUp") { e.preventDefault(); move(k === "ArrowDown" ? 1 : -1); return; }
+  if (k === "ArrowLeft" || k === "ArrowRight") {
+    e.preventDefault(); const d = k === "ArrowRight" ? 1 : -1;
+    if (view === "slider") return cycleSelect($("sb"), d);
+    if (view === "tile") return cycleSelect($("ts"), d);
+    if (view === "compare" && SHOWN.length) {
+      focusIdx = (focusIdx + d + SHOWN.length) % SHOWN.length;
+      document.querySelectorAll("#view figure.pickable").forEach(f => f.classList.toggle("focus", f.dataset.model === SHOWN[focusIdx].model));
+      const f = document.querySelector("#view figure.focus"); if (f) f.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+    return;
+  }
+  if (!cur || cur.status !== "loaded") return;
+  if (k === "Enter" && view === "compare" && SHOWN[focusIdx]) { e.preventDefault(); setPick(SHOWN[focusIdx].model); }
+  else if (k >= "1" && k <= "9") { const p = pickables(cur)[+k - 1]; if (p) { e.preventDefault(); setPick(p.model); } }
+  else if (k === "0") { e.preventDefault(); setPick("original"); }
+  else if (k === "x" || k === "X") { e.preventDefault(); setPick("none"); }
+  else if (k === "Backspace" || k === "Delete") { e.preventDefault(); setPick(null); }
+}
+
+function cats() {
+  const box = $("cats"); box.innerHTML = "";
+  for (const c of META.run_categories) {
+    const d = document.createElement("div"); d.className = "cat" + (cur && cur.category === c ? " cur" : "");
+    const n = T.filter(t => t.category === c && t.status === "loaded").length, np = ENT.filter(t => t.status === "loaded" && membersOf(t).some(m => m.category === c)).length;
+    d.innerHTML = `<label title="${np} distinct pictures, ${n} files">${c} <span class="muted small">${np}</span></label><select data-cat="${c}"><option value="">undecided</option>` +
+      MODELS.map(m => `<option value="${m.name}">${m.name}${m.non_commercial ? NC : ""}${m.available ? "" : " (not downloaded)"}</option>`).join("") + "</select>";
+    d.querySelector("select").value = CH.categories[c] || "";
+    box.appendChild(d);
+  }
+}
+
+async function loadRuns() { RUNS = await getJSON("/api/runs"); }
+
+async function init() {
+  VIEWS.forEach(([k, label]) => { const b = document.createElement("button"); b.textContent = label; b.dataset.v = k; if (k === view) b.className = "on";
+    b.onclick = () => { view = k; document.querySelectorAll("#views button").forEach(x => x.className = x.dataset.v === k ? "on" : ""); render(); }; $("views").appendChild(b); });
+  [META, MODELS, CH, PK] = await Promise.all([getJSON("/api/textures"), getJSON("/api/models"), getJSON("/api/choices"), getJSON("/api/picks")]);
+  MODEL_NAMES = new Set(MODELS.map(m => m.name));
+  await loadRuns();
+  SCALE = CH.scale || 4;
+  T = META.textures; T.forEach(t => byPath[t.path] = t);
+  for (const t of T) { t.members = (t.copies && t.copies.length > 1 ? t.copies.map(p => byPath[p]).filter(Boolean) : [t]); t.rep = t.members[0] || t; }
+  ENT = T.filter(t => t.rep === t);
+  $("fcat").innerHTML += [...META.run_categories, ...META.deferred].map(c => `<option>${c}</option>`).join("");
+  $("fplanet").innerHTML += [...new Set(T.map(t => t.planet).filter(Boolean))].sort().map(p => `<option>${p}</option>`).join("");
+  $("runmodel").innerHTML = MODELS.map(m => `<option value="${m.name}" ${m.available ? "" : "disabled"}>${m.name}${m.non_commercial ? NC : ""}${m.available ? "" : " (not downloaded)"}</option>`).join("");
+  $("models").innerHTML = MODELS.map(m => `<div><b>${m.name}</b> <span class="${m.available ? "ok" : "muted"}">${m.available ? "ready" : "not downloaded"}</span>${m.non_commercial ? ' <span class="bad"><b>NON-COMMERCIAL</b></span>' : ""}<br><span class="muted">${(m.note || "")}${m.licence ? "<br>licence: " + m.licence : ""}</span></div>`).join("");
+  $("status").textContent = `${RUNS.length} models`;
+  ["q", "fcat", "fplanet", "frace", "fseq", "fout", "fdef", "fpick"].forEach(id => $(id).addEventListener("input", list));
+  $("pkorig").onclick = () => setPick("original"); $("pknone").onclick = () => setPick("none"); $("pkclear").onclick = () => setPick(null);
+  try { $("pkadv").checked = localStorage.getItem("pg.adv") !== "0"; } catch (e) { $("pkadv").checked = true; }
+  $("pkadv").addEventListener("change", () => { try { localStorage.setItem("pg.adv", $("pkadv").checked ? "1" : "0"); } catch (e) {} });
+  document.addEventListener("keydown", onKey);
+  ["zoom", "alpha", "sa", "sb", "ts"].forEach(id => $(id).addEventListener("change", render));
+  $("save").onclick = async () => {
+    const body = { categories: {} };
+    document.querySelectorAll("#cats select").forEach(s => body.categories[s.dataset.cat] = s.value || null);
+    try { CH = await getJSON("/api/choices", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      $("saved").textContent = "saved " + new Date().toLocaleTimeString(); } catch (e) { $("saved").textContent = "error: " + e.message; }
+  };
+  $("runbtn").onclick = async () => {
+    if (!cur) return;
+    const paths = new Set([cur.path]);
+    for (const key of ["race_set", "sequence"]) if (cur[key]) members(cur, key).forEach(m => paths.add(m.path));
+    $("runlog").hidden = false; $("runlog").textContent = "running " + $("runmodel").value + " on " + paths.size + " textures...";
+    try { const r = await getJSON("/api/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: $("runmodel").value, paths: [...paths] }) });
+      $("runlog").textContent = r.log; imgCache.clear(); await loadRuns(); list(); render(); } catch (e) { $("runlog").textContent = "error: " + e.message; }
+  };
+  let first = null; try { first = byPath[localStorage.getItem("pg.cur")]; } catch (e) {}
+  if (first) first = first.rep;
+  const vis = filtered();
+  if (!first || !vis.includes(first)) first = vis.find(t => runsFor(t).length) || vis[0] || null;
+  cur = first;
+  cats(); list(); progress(); render();
+  if (cur && rowOf.has(cur.path)) rowOf.get(cur.path).scrollIntoView({ block: "nearest" });
+}
+init().catch(e => { $("info").textContent = "failed to load: " + e.message; });
+</script>
+</body>
+</html>

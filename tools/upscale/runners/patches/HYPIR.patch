@@ -1,0 +1,50 @@
+diff --git a/HYPIR/utils/tiled_vae/devices.py b/HYPIR/utils/tiled_vae/devices.py
+index 5d062ce..32928a0 100644
+--- a/HYPIR/utils/tiled_vae/devices.py
++++ b/HYPIR/utils/tiled_vae/devices.py
+@@ -1,3 +1,4 @@
++import os
+ import sys
+ import contextlib
+ from functools import lru_cache
+@@ -6,7 +7,7 @@ import torch
+ #from modules import errors
+ 
+ if sys.platform == "darwin":
+-    from modules import mac_specific
++    mac_specific = type("mac_specific", (), {"has_mps": torch.backends.mps.is_available(), "torch_mps_gc": staticmethod(lambda: torch.mps.empty_cache())})  # A1111 module not shipped
+ 
+ 
+ def has_mps() -> bool:
+@@ -17,7 +18,7 @@ def has_mps() -> bool:
+ 
+ 
+ def get_cuda_device_string():
+-    return "cuda"
++    return os.environ.get("SR_DEVICE", "mps")
+ 
+ 
+ def get_optimal_device_name():
+@@ -65,7 +66,7 @@ enable_tf32()
+ #errors.run(enable_tf32, "Enabling TF32")
+ 
+ cpu = torch.device("cpu")
+-device = device_interrogate = device_gfpgan = device_esrgan = device_codeformer = torch.device("cuda")
++device = device_interrogate = device_gfpgan = device_esrgan = device_codeformer = torch.device(os.environ.get("SR_DEVICE", "mps"))
+ dtype = torch.float16
+ dtype_vae = torch.float16
+ dtype_unet = torch.float16
+@@ -93,11 +94,11 @@ def autocast(disable=False):
+     if disable:
+         return contextlib.nullcontext()
+ 
+-    return torch.autocast("cuda")
++    return torch.autocast(os.environ.get("SR_DEVICE", "mps"))
+ 
+ 
+ def without_autocast(disable=False):
+-    return torch.autocast("cuda", enabled=False) if torch.is_autocast_enabled() and not disable else contextlib.nullcontext()
++    return torch.autocast(os.environ.get("SR_DEVICE", "mps"), enabled=False) if torch.is_autocast_enabled() and not disable else contextlib.nullcontext()
+ 
+ 
+ class NansException(Exception):

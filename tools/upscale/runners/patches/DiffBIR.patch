@@ -1,0 +1,22 @@
+diff --git a/diffbir/utils/common.py b/diffbir/utils/common.py
+index fce1f83..e3bb259 100644
+--- a/diffbir/utils/common.py
++++ b/diffbir/utils/common.py
+@@ -243,7 +243,7 @@ def trace_vram_usage(tag: str) -> Callable:
+         def wrapper_2(*args, **kwargs):
+             peak_before = torch.cuda.max_memory_allocated() / (1024**3)
+             ret = func(*args, **kwargs)
+-            torch.cuda.synchronize()
++            None  # torch.cuda.synchronize()
+             peak_after = torch.cuda.max_memory_allocated() / (1024**3)
+             YELLOW = "\033[93m"
+             RESET = "\033[0m"
+@@ -268,7 +268,7 @@ class VRAMPeakMonitor:
+         return self
+ 
+     def __exit__(self, exc_type, exc_value, traceback):
+-        torch.cuda.synchronize()
++        None  # torch.cuda.synchronize()
+         peak_after = torch.cuda.max_memory_allocated() / (1024**3)
+         YELLOW = "\033[93m"
+         RESET = "\033[0m"

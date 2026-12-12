@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "scale": 4,
+  "min_size": 8,
+  "categories": {
+    "terrain": null,
+    "machines": null,
+    "buildings": null,
+    "weapons": null,
+    "effects": null,
+    "shared": null,
+    "misc": null
+  },
+  "notes": {}
+}

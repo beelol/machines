@@ -8,6 +8,11 @@ Alpha is never sent to a backend: the pipeline upscales alpha itself (see pipeli
     realesrgan-ncnn   external `realesrgan-ncnn-vulkan` binary (NOT installed; owner approval)
     esrgan-torch      in-process PyTorch (already installed for python3.11) running ESRGAN /
                       Real-ESRGAN / SRVGGNetCompact .pth weights (weights NOT on disk; owner approval)
+    spandrel          in-process PyTorch via spandrel (tools/upscale/.venv): any arch spandrel knows
+                      (DAT2, RealPLKSR, SwinIR, ESRGAN, ...) from .pth/.safetensors; MPS with a
+                      per-model CPU fallback
+    external          per-model runner script in its own venv (diffusion SR repos in tools/upscale/ext;
+                      runners/), kept alive across calls; small inputs are mirror-padded onto a canvas
     vtsr              macOS VideoToolbox super-resolution via tools/upscale/vtsr (see vtsr/README)
 """
 
@@ -221,6 +226,209 @@ def _tiled(net, x, s, tile, overlap):
     return out
 
 
+# ---------------------------------------------------------------- spandrel ---
+
+class SpandrelBackend(Backend):
+    """Any architecture spandrel supports (DAT2, RealPLKSR, SwinIR, ESRGAN, ...), .pth or .safetensors.
+
+    Options: weights=/path (required), device=mps|cpu (default: MPS if it passes the probe),
+             tile=320 (input px; every padded 3D/terrain texture fits, larger inputs are tiled with 16 px overlap).
+    MPS check, once per weights file: a fixed 48x48 probe runs on MPS and on CPU. If MPS raises,
+    returns NaN, or differs from CPU by more than max(2/255, 1.5 x the model's own run-to-run
+    noise on CPU) anywhere, that model runs on CPU instead (logged). Stochastic models (AuraSR's
+    GAN noise) are seeded before every call, so a texture always gives the same output on one
+    device. A later MPS error during a job also switches that model to CPU and retries the job.
+    """
+    name = "spandrel"
+    parallel_ok = False
+
+    _cache: dict = {}
+
+    def check(self):
+        try:
+            import torch  # noqa: F401
+            import spandrel  # noqa: F401
+        except ImportError as exc:
+            raise BackendUnavailable(f"spandrel/torch not importable ({exc}); create tools/upscale/.venv "
+                                     "(see knowledge/texture-upscaling.md)")
+        wp = self.opts.get("weights")
+        if not wp:
+            raise BackendUnavailable("spandrel needs --backend-opt weights=/path/to/model.pth|.safetensors")
+        if not Path(wp).is_file():
+            raise BackendUnavailable(f"weights file not found: {wp}")
+
+    def settings(self):
+        return {"weights": Path(self.opts.get("weights", "")).name, "tile": int(self.opts.get("tile", 320))}
+
+    @staticmethod
+    def _run(desc, x, tile, seed=0):
+        import torch
+        torch.manual_seed(seed)  # stochastic models (AuraSR) give repeatable output
+        with torch.inference_mode():
+            return _tiled(desc, x, desc.scale, tile, overlap=16)
+
+    def _probe_mps(self, desc) -> str:
+        import sys
+        import torch
+        g = torch.Generator().manual_seed(0)
+        x = torch.rand((1, 3, 48, 48), generator=g)
+        try:
+            ref = self._run(desc.to("cpu"), x, 1 << 30)
+            noise = float((self._run(desc, x, 1 << 30, seed=1) - ref).abs().max())
+            got = self._run(desc.to("mps"), x.to("mps"), 1 << 30).cpu()
+            diff = float((got - ref).abs().max())
+            if not torch.isfinite(got).all() or diff > max(2 / 255, 1.5 * noise):
+                return f"MPS output differs from CPU (max {diff * 255:.1f}/255, CPU noise {noise * 255:.1f}/255)"
+            if noise:
+                print(f"[spandrel] stochastic model: CPU run-to-run {noise * 255:.1f}/255, "
+                      f"MPS vs CPU {diff * 255:.1f}/255", file=sys.stderr)
+            return ""
+        except Exception as exc:  # noqa: BLE001  any MPS failure means CPU for this model
+            return f"MPS failed: {type(exc).__name__}: {str(exc)[:200]}"
+
+    def _model(self):
+        import sys
+        import torch
+        from spandrel import ImageModelDescriptor, ModelLoader
+        key = self.opts["weights"]
+        if key not in self._cache:
+            desc = ModelLoader().load_from_file(key)
+            if not isinstance(desc, ImageModelDescriptor):
+                raise RuntimeError(f"{key}: not a single-image model ({type(desc).__name__})")
+            desc.eval()
+            dev = self.opts.get("device")
+            if not dev:
+                dev = "cpu"
+                if torch.backends.mps.is_available():
+                    why = self._probe_mps(desc)
+                    dev = "cpu" if why else "mps"
+                    if why:
+                        print(f"[spandrel] {Path(key).name}: {why}; using CPU", file=sys.stderr)
+            desc.to(dev)
+            print(f"[spandrel] {Path(key).name}: {desc.architecture.name} x{desc.scale} on {dev}", file=sys.stderr)
+            self._cache[key] = desc
+        return self._cache[key]
+
+    def device(self) -> str:
+        return str(self._model().device)
+
+    def upscale(self, rgb, scale):
+        import sys
+        import torch
+        self.check()
+        desc = self._model()
+        tile = int(self.opts.get("tile", 320))
+        x = torch.from_numpy(rgb.astype(np.float32) / 255.0).permute(2, 0, 1).unsqueeze(0)
+        try:
+            y = self._run(desc, x.to(desc.device), tile)
+        except Exception as exc:  # noqa: BLE001
+            if desc.device.type != "mps":
+                raise
+            print(f"[spandrel] {Path(self.opts['weights']).name}: MPS error ({type(exc).__name__}: "
+                  f"{str(exc)[:160]}); switching this model to CPU", file=sys.stderr)
+            desc.to("cpu")
+            y = self._run(desc, x, tile)
+        out = (y.squeeze(0).permute(1, 2, 0).clamp(0, 1).float().cpu().numpy() * 255.0 + 0.5).astype(np.uint8)
+        h, w = rgb.shape[:2]
+        if out.shape[:2] != (h * scale, w * scale):
+            out = np.asarray(Image.fromarray(out).resize((w * scale, h * scale), Image.LANCZOS))
+        return out
+
+
+# ---------------------------------------------------------------- external runners ---
+
+class ExternalBackend(Backend):
+    """A per-model runner script in its own venv (registry kind "external"; tools/upscale/runners/).
+
+    Used for the diffusion SR models cloned under tools/upscale/ext/, whose pinned dependencies
+    conflict with .venv. The runner is started once (`--serve`) and kept alive; each call writes the
+    RGB input as a PNG into a fresh directory and asks the runner to upscale that directory.
+
+    Canvas: these models work on ~128-512 px inputs (SD latents at 1/8 of the 4x output), while the
+    padded textures are 16-144 px. Each input is mirror-padded (np.pad 'symmetric', centred) to at
+    least `canvas` px per side and to a multiple of `multiple` px, upscaled, and the centre is cropped
+    back to exactly 4x of the input. The pipeline's own wrap/mirror padding, bleed, alpha and crop
+    run unchanged around this. The runner must return exactly 4x of the canvas or the job fails.
+
+    Options: runner=runners/x.py, python=ext/.venv-x/bin/python (relative to tools/upscale),
+             args="--flag value ..." (passed to the runner), canvas=128, multiple=16, device=mps|cpu.
+    """
+    name = "external"
+    parallel_ok = False
+
+    _procs: dict = {}
+
+    def _path(self, key):
+        p = Path(self.opts.get(key, ""))
+        return p if p.is_absolute() else HERE / p
+
+    def check(self):
+        for key in ("runner", "python"):
+            if not self.opts.get(key) or not self._path(key).exists():
+                raise BackendUnavailable(f"external: {key} {self._path(key)} missing; see tools/upscale/ext-setup.sh")
+
+    def settings(self):
+        return {"runner": Path(self.opts.get("runner", "")).name, "args": self.opts.get("args", ""),
+                "canvas": int(self.opts.get("canvas", 128)), "multiple": int(self.opts.get("multiple", 16))}
+
+    def _proc(self):
+        import atexit
+        import json
+        import shlex
+        import sys
+        key = (self.opts.get("runner"), self.opts.get("args", ""), self.opts.get("device", ""))
+        p = self._procs.get(key)
+        if p is None or p.poll() is not None:
+            cmd = [str(self._path("python")), str(self._path("runner")), "--serve", *shlex.split(self.opts.get("args", ""))]
+            if self.opts.get("device"):
+                cmd += ["--device", self.opts["device"]]
+            print(f"[external] starting {' '.join(cmd[1:])}", file=sys.stderr)
+            p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
+            line = p.stdout.readline()
+            if line.strip() != "READY":
+                raise RuntimeError(f"external runner did not start (exit {p.poll()}); see stderr above")
+            p.last = {}
+            self._procs[key] = p
+
+            def stop(p=p):
+                if p.poll() is None:
+                    print(f"[external] {Path(self.opts['runner']).name} {self.opts.get('args', '')}: "
+                          f"{json.dumps(p.last)}", file=sys.stderr)
+                    p.stdin.close()
+                    p.wait(timeout=60)
+            atexit.register(stop)
+        return p
+
+    def upscale(self, rgb, scale):
+        import json
+        if scale != 4:
+            raise RuntimeError(f"external runners are 4x only (asked for {scale}x)")
+        h, w = rgb.shape[:2]
+        canvas, mult = int(self.opts.get("canvas", 128)), int(self.opts.get("multiple", 16))
+        ch = max(canvas, -(-h // mult) * mult)
+        cw = max(canvas, -(-w // mult) * mult)
+        top, left = (ch - h) // 2, (cw - w) // 2
+        big = np.pad(rgb, ((top, ch - h - top), (left, cw - w - left), (0, 0)), mode="symmetric")
+        p = self._proc()
+        with tempfile.TemporaryDirectory(prefix="sr-ext-") as td:
+            src, dst = Path(td, "in"), Path(td, "out")
+            src.mkdir()
+            Image.fromarray(big, "RGB").save(src / "t.png")
+            p.stdin.write(json.dumps({"in": str(src), "out": str(dst)}) + "\n")
+            p.stdin.flush()
+            line = p.stdout.readline()
+            if not line:
+                raise RuntimeError(f"external runner exited ({p.poll()})")
+            reply = json.loads(line)
+            if not reply.get("ok"):
+                raise RuntimeError(f"external runner: {reply.get('error')}")
+            p.last = reply
+            out = np.asarray(Image.open(dst / "t.png").convert("RGB"), dtype=np.uint8)
+        if out.shape[:2] != (ch * scale, cw * scale):
+            raise RuntimeError(f"external runner returned {out.shape[:2]} for canvas {(ch, cw)} x{scale}")
+        return out[top * scale:(top + h) * scale, left * scale:(left + w) * scale]
+
+
 # ---------------------------------------------------------------- VideoToolbox ---
 
 VTSR_BIN = HERE / "vtsr" / "build" / "vtsr"
@@ -266,7 +474,8 @@ class VtsrBackend(Backend):
 
 
 BACKENDS = {b.name: b for b in (NearestBackend, LanczosBackend, MagickLanczosBackend,
-                                 RealEsrganNcnnBackend, EsrganTorchBackend, VtsrBackend)}
+                                 RealEsrganNcnnBackend, EsrganTorchBackend, SpandrelBackend, ExternalBackend,
+                                 VtsrBackend)}
 
 
 def make(name: str, **opts) -> Backend:

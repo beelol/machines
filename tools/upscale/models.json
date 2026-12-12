@@ -1,0 +1,236 @@
+{
+  "version": 1,
+  "models_dir": "~/models/esrgan",
+  "note": "Weights downloaded with owner approval on 2026-12-11 into ~/models/esrgan; SHA256 pinned in models.sha256. kind esrgan runs on esrgan-torch, kind spandrel needs tools/upscale/.venv. Verify licences again before shipping outputs. kind external: diffusion SR repos under tools/upscale/ext (tools/upscale/ext-setup.sh), weights in ~/models/diffusion-sr. TSD-SR is not set up: its SD3-medium base is gated on Hugging Face (owner must accept the licence).",
+  "models": [
+    {
+      "name": "nearest",
+      "kind": "builtin",
+      "backend": "nearest",
+      "scale": 4,
+      "note": "Placeholder: exact pixel copy. Proves the pipeline; adds no detail.",
+      "est_s_per_input_mpx": 0.02
+    },
+    {
+      "name": "lanczos",
+      "kind": "builtin",
+      "backend": "lanczos",
+      "scale": 4,
+      "note": "Placeholder: classical resampling, soft, mild ringing. Not AI.",
+      "est_s_per_input_mpx": 20,
+      "est_note": "measured 2026-12-11 on the 40-texture sample (M-series, MPS, low priority, incl. pipeline overhead)"
+    },
+    {
+      "name": "RealESRGAN_x4plus",
+      "kind": "esrgan",
+      "backend": "esrgan-torch",
+      "arch": "RRDBNet (23 blocks, nf 64)",
+      "scale": 4,
+      "file": "RealESRGAN_x4plus.pth",
+      "url": "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.1.0/RealESRGAN_x4plus.pth",
+      "size_mb": 64,
+      "licence": "Code BSD-3-Clause (xinntao/Real-ESRGAN). The released weights state no separate licence.",
+      "commercial_ok": null,
+      "note": "Baseline of the diffusion-SR benchmark tables (RealSR, DrealSR). Waxy on this art.",
+      "est_s_per_input_mpx": 59,
+      "est_note": "measured 2026-12-11 on the 28-texture 3D/terrain sample (M5 Max, MPS, nice 10)"
+    },
+    {
+      "name": "realesr-general-x4v3",
+      "kind": "esrgan",
+      "backend": "esrgan-torch",
+      "arch": "SRVGGNetCompact (32 convs, nf 64)",
+      "scale": 4,
+      "file": "realesr-general-x4v3.pth",
+      "url": "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-general-x4v3.pth",
+      "size_mb": 4.7,
+      "licence": "Code BSD-3-Clause (xinntao/Real-ESRGAN). The released weights state no separate licence.",
+      "note": "Fast, lighter touch, less hallucination. Good second opinion for terrain.",
+      "est_s_per_input_mpx": 45,
+      "commercial_ok": null,
+      "est_note": "measured 2026-12-11 on the 40-texture sample (M-series, MPS, low priority, incl. pipeline overhead)"
+    },
+    {
+      "name": "4x-PBRify_UpscalerV4",
+      "kind": "spandrel",
+      "backend": "spandrel",
+      "arch": "DAT2",
+      "scale": 4,
+      "file": "4x-PBRify_UpscalerV4.pth",
+      "url": "https://github.com/Kim2091/Kim2091-Models/releases/download/4x-PBRify_UpscalerV4/4x-PBRify_UpscalerV4.pth",
+      "size_mb": 134,
+      "licence": "CC0-1.0 (Kim2091/Kim2091-Models release notes).",
+      "commercial_ok": true,
+      "note": "Trained on old (2000s) game textures for restoration and upscaling. Slow (DAT2 transformer).",
+      "est_s_per_input_mpx": 57,
+      "est_note": "measured 2026-12-11 on the 28-texture 3D/terrain sample (M5 Max, MPS, nice 10; per-texture time incl. pipeline overhead, excl. model load)"
+    },
+    {
+      "name": "4x-UltraSharpV2",
+      "kind": "spandrel",
+      "backend": "spandrel",
+      "arch": "DAT2",
+      "scale": 4,
+      "file": "4x-UltraSharpV2.safetensors",
+      "url": "https://huggingface.co/Kim2091/UltraSharpV2/resolve/main/4x-UltraSharpV2.safetensors?download=true",
+      "size_mb": 133,
+      "licence": "CC BY-NC-SA 4.0: non-commercial, share-alike (Hugging Face model card).",
+      "non_commercial": true,
+      "note": "General-purpose successor to 4x-UltraSharp (textures, CGI, art). Slow (DAT2).",
+      "est_s_per_input_mpx": 54,
+      "est_note": "measured 2026-12-11 on the 28-texture 3D/terrain sample (M5 Max, MPS, nice 10; per-texture time incl. pipeline overhead, excl. model load)"
+    },
+    {
+      "name": "4x-UltraSharpV2_Lite",
+      "kind": "spandrel",
+      "backend": "spandrel",
+      "arch": "RealPLKSR",
+      "scale": 4,
+      "file": "4x-UltraSharpV2_Lite.safetensors",
+      "url": "https://huggingface.co/Kim2091/UltraSharpV2/resolve/main/4x-UltraSharpV2_Lite.safetensors?download=true",
+      "size_mb": 28,
+      "licence": "CC BY-NC-SA 4.0: non-commercial, share-alike (Hugging Face model card).",
+      "non_commercial": true,
+      "note": "Fast RealPLKSR variant of UltraSharpV2 (same repo).",
+      "est_s_per_input_mpx": 32,
+      "est_note": "measured 2026-12-11 on the 28-texture 3D/terrain sample (M5 Max, MPS, nice 10; per-texture time incl. pipeline overhead, excl. model load)"
+    },
+    {
+      "name": "PiSA-SR",
+      "kind": "external",
+      "backend": "external",
+      "arch": "one-step SD2.1-base + pixel/semantic dual LoRA",
+      "scale": 4,
+      "runner": "runners/sr_pisa_sr.py",
+      "python": "ext/.venv-sd025/bin/python",
+      "args": "--default",
+      "canvas": 128,
+      "multiple": 16,
+      "requires": [
+        "~/models/diffusion-sr/gdrive/PiSA-SR/pisa_sr.pkl",
+        "~/models/diffusion-sr/hf/sd21-base/unet/diffusion_pytorch_model.safetensors"
+      ],
+      "licence": "Apache-2.0 code and weights (csslc/PiSA-SR); base SD2.1 CreativeML Open RAIL++-M.",
+      "commercial_ok": true,
+      "note": "Diffusion SR, 1 step, paper default (lambda_pix = lambda_sem = 1), empty prompt (arXiv 2412.03017). Mirror-padded 128 px canvas. fp32 on MPS."
+    },
+    {
+      "name": "PiSA-SR_fidelity",
+      "kind": "external",
+      "backend": "external",
+      "arch": "one-step SD2.1-base + pixel/semantic dual LoRA",
+      "scale": 4,
+      "runner": "runners/sr_pisa_sr.py",
+      "python": "ext/.venv-sd025/bin/python",
+      "args": "--lambda-pix 1.0 --lambda-sem 0.5",
+      "canvas": 128,
+      "multiple": 16,
+      "requires": [
+        "~/models/diffusion-sr/gdrive/PiSA-SR/pisa_sr.pkl",
+        "~/models/diffusion-sr/hf/sd21-base/unet/diffusion_pytorch_model.safetensors"
+      ],
+      "licence": "Apache-2.0 code and weights (csslc/PiSA-SR); base SD2.1 CreativeML Open RAIL++-M.",
+      "commercial_ok": true,
+      "note": "PiSA-SR leaning to fidelity: lambda_sem 0.5 (half the semantic detail LoRA), lambda_pix 1.0."
+    },
+    {
+      "name": "OSEDiff",
+      "kind": "external",
+      "backend": "external",
+      "arch": "one-step SD2.1-base + LoRA, DAPE tagger prompts",
+      "scale": 4,
+      "runner": "runners/sr_osediff.py",
+      "python": "ext/.venv-sd025/bin/python",
+      "args": "",
+      "canvas": 128,
+      "multiple": 16,
+      "requires": [
+        "ext/OSEDiff/preset/models/osediff.pkl",
+        "~/models/diffusion-sr/hf/sd21-base/unet/diffusion_pytorch_model.safetensors",
+        "~/models/diffusion-sr/hf/ram/ram_swin_large_14m.pth"
+      ],
+      "licence": "Apache-2.0 code and weights (cswry/OSEDiff); base SD2.1 CreativeML Open RAIL++-M; RAM Apache-2.0.",
+      "commercial_ok": true,
+      "note": "Diffusion SR, 1 step (arXiv 2406.08177). Inputs mirror-padded to a 128 px canvas, centre cropped. fp32 on MPS."
+    },
+    {
+      "name": "SeeSR-turbo",
+      "kind": "external",
+      "backend": "external",
+      "arch": "SeeSR ControlNet + UNet on sd-turbo, DAPE tagger prompts and embeddings, 2 steps",
+      "scale": 4,
+      "runner": "runners/sr_seesr.py",
+      "python": "ext/.venv-seesr/bin/python",
+      "args": "",
+      "canvas": 128,
+      "multiple": 16,
+      "requires": [
+        "~/models/diffusion-sr/gdrive/SeeSR/seesr/unet/diffusion_pytorch_model.safetensors",
+        "~/models/diffusion-sr/hf/sd-turbo/unet/diffusion_pytorch_model.safetensors",
+        "~/models/diffusion-sr/hf/ram/ram_swin_large_14m.pth"
+      ],
+      "licence": "Apache-2.0 code and weights (cswry/SeeSR); sd-turbo base: Stability AI Community Licence (free for research/non-commercial; commercial use needs registration and < USD 1M annual revenue).",
+      "commercial_ok": null,
+      "note": "Diffusion SR (CVPR 2024), sd-turbo variant (README: guidance fixed at 1.0, 2 steps). Repo default prompt suffix and negative prompt. Mirror-padded 128 px canvas. fp32 on MPS."
+    },
+    {
+      "name": "DiffBIR-v2.1",
+      "kind": "external",
+      "backend": "external",
+      "arch": "SwinIR cleaner + IRControlNet on SD2.1-zsnr, edm_dpm++_3m_sde 10 steps, cfg 8, fp16 autocast",
+      "scale": 4,
+      "runner": "runners/sr_diffbir.py",
+      "python": "ext/.venv-diffbir/bin/python",
+      "args": "",
+      "canvas": 128,
+      "multiple": 16,
+      "requires": [
+        "ext/DiffBIR/weights/DiffBIR_v2.1.pt",
+        "ext/DiffBIR/weights/sd2.1-base-zsnr-laionaes5.ckpt",
+        "ext/DiffBIR/weights/realesrgan_s4_swinir_100k.pth"
+      ],
+      "licence": "Apache-2.0 code and weights (XPixelGroup/DiffBIR); SD2.1-zsnr base derived from SD2.1 (CreativeML Open RAIL++-M).",
+      "commercial_ok": true,
+      "note": "Diffusion restoration (ECCV 2024; v2.1 release), README v2.1 settings, no captioner, empty positive and negative prompts. Mirror-padded 128 px canvas."
+    },
+    {
+      "name": "InvSR",
+      "kind": "external",
+      "backend": "external",
+      "arch": "diffusion inversion on sd-turbo, noise predictor v5, 1 step (t=200), fp16",
+      "scale": 4,
+      "runner": "runners/sr_invsr.py",
+      "python": "ext/.venv-invsr/bin/python",
+      "args": "",
+      "canvas": 128,
+      "multiple": 16,
+      "requires": [
+        "~/models/diffusion-sr/hf/InvSR/noise_predictor_sd_turbo_v5.pth",
+        "~/models/diffusion-sr/hf/sd-turbo/model_index.json"
+      ],
+      "licence": "S-Lab License 1.0 (NTU): NON-COMMERCIAL; sd-turbo base: Stability AI Community Licence.",
+      "non_commercial": true,
+      "note": "Diffusion SR (CVPR 2025), 1 step, no colour fix (repo default). Repo prompt (photo-realistic, 8k, ...) replaced by an empty prompt. Mirror-padded 128 px canvas."
+    },
+    {
+      "name": "HYPIR",
+      "kind": "external",
+      "backend": "external",
+      "arch": "one-step SD2.1-base + rank-256 LoRA (model_t 200), bf16",
+      "scale": 4,
+      "runner": "runners/sr_hypir.py",
+      "python": "ext/.venv-hypir/bin/python",
+      "args": "",
+      "canvas": 128,
+      "multiple": 16,
+      "requires": [
+        "~/models/diffusion-sr/hf/HYPIR/HYPIR_sd2.pth",
+        "~/models/diffusion-sr/hf/sd21-base/unet/diffusion_pytorch_model.safetensors"
+      ],
+      "licence": "HYPIR Software License Agreement (SupPixel Pty Ltd): NON-COMMERCIAL; commercial use needs a licence from SupPixel. HF card tag says apache-2.0 but the repo LICENSE governs.",
+      "non_commercial": true,
+      "note": "Diffusion-prior GAN restoration (XPixelGroup, 2025), README settings, empty prompt. Mirror-padded 128 px canvas."
+    }
+  ],
+  "est_note": "est_s_per_input_mpx: rough guess of seconds per million input pixels on Apple Silicon (MPS); used only for audit.py time estimates. Replace with measured values after a sample run."
+}

@@ -26,3 +26,10 @@
 
 # Local build of the upscale helper
 /tools/upscale/vtsr/build/
+# Dedicated Python env for tools/upscale (torch + spandrel)
+/tools/upscale/.venv/
+# Cloned third-party upscaler repos (diffusion SR) with their own venvs
+/tools/upscale/ext/
+
+# Python bytecode
+__pycache__/

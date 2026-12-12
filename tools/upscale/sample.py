@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
-"""Pick a deterministic, representative sample (~40 textures) from the inventory.
+"""Pick a deterministic, representative sample of 3D and terrain textures from the inventory.
 
 Writes .run/upscale/sample/paths.txt (one relative path per line, '# bucket' comments).
+GUI, cursors and fonts are not upscaled (models mangle text and icons; they are deferred), so their
+buckets are left out unless --with-2d is given.
+
+    sample.py [--with-2d]
 """
 
 from __future__ import annotations
 
+import argparse
 import csv
 import sys
 from pathlib import Path
@@ -32,6 +37,9 @@ BUCKETS = [
     ("terrain, colour-keyed", 3,
      lambda r: r["category"] == "terrain" and r["runtime_used"] == "1" and r["role"] == "main"
      and int(r["magenta_pixels"]) > 0),
+]
+
+BUCKETS_2D = [  # deferred 2D surfaces, only with --with-2d
     ("gui icon/button", 6,
      lambda r: r["category"] == "gui" and 24 <= int(r["width"]) <= 80 and r["role"] == "main"),
     ("gui colour-keyed sprite", 3,
@@ -41,11 +49,14 @@ BUCKETS = [
 ]
 
 
-def main():
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--with-2d", action="store_true", help="also sample GUI, cursor and font bitmaps")
+    a = ap.parse_args(argv)
     inv = assets.RUN_DIR / "inventory.csv"
     rows = [r for r in csv.DictReader(inv.open()) if not r["error"]]
     picked, lines = set(), []
-    for label, n, pred in BUCKETS:
+    for label, n, pred in BUCKETS + (BUCKETS_2D if a.with_2d else []):
         cand = [r for r in rows if pred(r) and r["path"] not in picked]
         # spread picks across the candidate list (deterministic), avoiding same-sha repeats
         seen_sha, chosen = set(), []

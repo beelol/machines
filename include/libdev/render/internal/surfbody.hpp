@@ -128,6 +128,9 @@ public:
 	// output texture will be appropriately set to transparent.
 	// PRE(pixelFormat().hasAlpha());
 	bool copyWithColourKeyEmulation(SDL_Surface* surface, const RenColour& keyColour, bool createMipmaps = false);
+	// Upload an RGBA (SDL_PIXELFORMAT_ABGR8888) surface as is: straight alpha, no colour-key
+	// pass. Used for MACH_HD_TEXTURES overrides (hdtex.hpp).
+	bool copyRGBA(SDL_Surface* surfaceRGBA, bool createMipmaps);
 	// Copy image from RGBA buffer of size width * height
 	bool copyFromBuffer(const uint* pixelsBuffer);
 

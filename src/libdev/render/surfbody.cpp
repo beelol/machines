@@ -729,6 +729,30 @@ bool RenISurfBody::copyWithColourKeyEmulation
 	return true;
 }
 
+bool RenISurfBody::copyRGBA(SDL_Surface* surfaceRGBA, bool createMipmaps)
+{
+    glBindTexture(GL_TEXTURE_2D, textureID_);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, surfaceRGBA->pitch / 4);
+	glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, surfaceRGBA->w, surfaceRGBA->h,
+                    GL_RGBA, GL_UNSIGNED_BYTE, surfaceRGBA->pixels);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    if (createMipmaps)
+    {
+        // Unlike copyWithAlpha/copyWithColourKeyEmulation: mipmaps at every size (HD textures
+        // are minified far more often) and a valid magnification filter.
+        glGenerateMipmap(GL_TEXTURE_2D);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    }
+    else
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+
+    width_ = surfaceRGBA->w; height_ = surfaceRGBA->h;
+
+	glBindTexture(GL_TEXTURE_2D, NULL);
+	return true;
+}
+
 bool RenISurfBody::copyFromBuffer(const uint* pixelsBuffer)
 {
     glBindTexture(GL_TEXTURE_2D, textureID_);

@@ -10,6 +10,7 @@
 #include <stdlib.h>					// for abs
 #include <iostream>
 #include <iomanip>
+#include <sstream>
 #include "stdlib/string.hpp"
 #include "render/device.hpp"
 #include "render/colour.hpp"
@@ -17,6 +18,7 @@
 #include "render/internal/debug.hpp"
 #include "render/internal/pixelfmt.hpp"
 #include "render/internal/devicei.hpp"
+#include "render/internal/hdtex.hpp"
 
 #ifndef _INLINE
     #include "render/internal/texbody.ipp"
@@ -262,6 +264,14 @@ bool RenITexBody::read(const std::string & nameAsString)
 	RENDER_STREAM("Trying to load texture " << requestedTextureName << ":" << std::endl);
 	ASSERT_INFO(requestedTextureName);
 
+	// MACH_HD_TEXTURES (hdtex.hpp): an upscaled replacement, else the original below.
+	if (RenIHdTex::enabled())
+	{
+		std::string hdPath;
+		if (RenIHdTex::overridePath(nameAsString, &hdPath) && readHdOverride(nameAsString, hdPath))
+			return true;
+	}
+
 	const bool	 transparent = isTransparent(requestedTextureName);
 	const RenCapabilities& caps = RenDevice::current()->capabilities();
 	bilinear_ = bilinearRequired(requestedTextureName) && caps.supportsBilinear();
@@ -373,6 +383,63 @@ bool RenITexBody::read(const std::string & nameAsString)
 	SDL_FreeSurface(surface);
 	RENDER_STREAM(std::endl);
     return retval;
+}
+
+bool RenITexBody::readHdOverride(const std::string& nameAsString, const std::string& pngPath)
+{
+	const SysPathName requestedTextureName ( nameAsString );
+
+	SDL_Surface* loaded = IMG_Load(pngPath.c_str());
+	if (!loaded)
+	{
+		RenIHdTex::reportFallback(nameAsString, std::string("cannot read ") + pngPath + ": " + IMG_GetError());
+		return false;
+	}
+	SDL_Surface* rgba = SDL_ConvertSurfaceFormat(loaded, SDL_PIXELFORMAT_ABGR8888, 0);
+	SDL_FreeSurface(loaded);
+	if (!rgba)
+	{
+		RenIHdTex::reportFallback(nameAsString, std::string("cannot convert ") + pngPath + " to RGBA");
+		return false;
+	}
+
+	// Same limits as checkTextureSize, without its assertions: a bad file falls back.
+	if (!isPowerOf2(rgba->w) || !isPowerOf2(rgba->h) || rgba->w > 2048 || rgba->h > 2048)
+	{
+		std::ostringstream why;
+		why << pngPath << " is " << rgba->w << "x" << rgba->h << " (needs power of two, at most 2048)";
+		RenIHdTex::reportFallback(nameAsString, why.str());
+		SDL_FreeSurface(rgba);
+		return false;
+	}
+
+	const RenCapabilities& caps = RenDevice::current()->capabilities();
+	RenISurfBody::Residence residence = caps.hardware() ? TEXTURE : SYSTEM;
+	RenIPixelFormat rqFormat;
+	if (!allocateDDSurfaces(rgba->w, rgba->h, rqFormat, residence))
+	{
+		RenIHdTex::reportFallback(nameAsString, "cannot allocate the texture");
+		SDL_FreeSurface(rgba);
+		return false;
+	}
+
+	bilinear_ = bilinearRequired(requestedTextureName) && caps.supportsBilinear();
+	const bool transparent = isTransparent(requestedTextureName);
+	name(nameAsString);
+	// Mipmaps for everything except non-bilinear "_t" sprites: those are drawn with depth writes
+	// and an alpha test of only GREATER 0 (device.cpp:828), so averaged mip alpha would grow
+	// their silhouettes at a distance. Unmipmapped, they sample like the original (which had no
+	// mipmaps up to 128 px: copyWithColourKeyEmulation).
+	const bool mipmaps = !(transparent && !bilinear_);
+	const bool retval = copyRGBA(rgba, mipmaps);
+	// Exactly the original rule: blended/sorted only when the name says transparent. An override
+	// for an opaque name is written opaque by tools/upscale/pipeline.py.
+	alpha_ = transparent;
+	loaded_ = true;
+
+	RenIHdTex::reportOverride(nameAsString, rgba->w, rgba->h, mipmaps);
+	SDL_FreeSurface(rgba);
+	return retval;
 }
 
 bool RenITexBody::hasAlphaTransparency() const

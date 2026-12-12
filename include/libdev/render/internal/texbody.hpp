@@ -43,6 +43,10 @@ public:
     RenITexBody();
 
 private:
+	// MACH_HD_TEXTURES: upload the RGBA image at pngPath for this texture (see hdtex.hpp).
+	// False, with nothing allocated, if the image is unusable; read() then loads the original.
+	bool readHdOverride(const std::string& nameAsString, const std::string& pngPath);
+
 	bool						loaded_;
 	uint						hitsPerFrame_;
 	bool						bilinear_, alpha_;
